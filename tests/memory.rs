@@ -12,6 +12,8 @@ static ALLOC: TenantAlloc<System> = TenantAlloc::new(System);
 const KB: usize = 1024;
 const MB: usize = 1024 * KB;
 
+const TAG: usize = size_of::<usize>();
+
 /// Tokio's own lists can grow while a task runs, and outlive it.
 const RUNTIME_SLACK: usize = KB;
 
@@ -126,7 +128,7 @@ async fn memory_is_credited_to_its_owner_whoever_frees_it() {
     let other = Tenant::with_memory_limit(MB);
 
     let data = owner.run(async { vec![1u8; 10 * KB] }).await.unwrap();
-    assert_eq!(owner.memory_used(), 10 * KB);
+    assert_eq!(owner.memory_used(), 10 * KB + TAG);
 
     other.run(async move { drop(data) }).await.unwrap();
     assert_eq!(owner.memory_used(), 0);
@@ -149,7 +151,7 @@ async fn resizing_keeps_the_original_owner() {
         })
         .await
         .unwrap();
-    assert_eq!(owner.memory_used(), 20 * KB);
+    assert_eq!(owner.memory_used(), 20 * KB + TAG);
     assert_eq!(other.memory_used(), 0);
     drop(data);
     assert_eq!(owner.memory_used(), 0);
@@ -189,7 +191,10 @@ async fn blocks_keep_their_alignment_and_contents() {
                     let block = realloc(block, layout, 5000);
                     assert!(block.addr().is_multiple_of(align));
                     assert!((0..100).all(|i| *block.add(i) == 7));
-                    dealloc(block, Layout::from_size_align(5000, align).unwrap());
+                    let grown = Layout::from_size_align(5000, align).unwrap();
+                    let block = realloc(block, grown, 50);
+                    assert!((0..50).all(|i| *block.add(i) == 7));
+                    dealloc(block, Layout::from_size_align(50, align).unwrap());
                 }
             }
         })

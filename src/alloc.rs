@@ -1,5 +1,6 @@
 use std::{
     alloc::{GlobalAlloc, Layout},
+    mem::ManuallyDrop,
     ptr,
     sync::Arc,
 };
@@ -7,7 +8,7 @@ use std::{
 use crate::memory::Budget;
 
 /// Kept with each block because another tenant may be the one to free it.
-type Owner = Option<Arc<Budget>>;
+type Tag = Option<Arc<Budget>>;
 
 /// Must be the `#[global_allocator]` for memory limits to work.
 #[derive(Debug)]
@@ -21,80 +22,80 @@ impl<A> TenantAlloc<A> {
     }
 }
 
-// SAFETY: blocks come from `inner`, always with the layout given by `with_owner`.
+// SAFETY: blocks come from `inner`, always with the layout given by `with_tag`.
 unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the owner makes the size non-zero.
+        // SAFETY: the tag makes the size non-zero.
         allocate_with(layout, |full| unsafe { self.inner.alloc(full) })
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the owner makes the size non-zero.
+        // SAFETY: the tag makes the size non-zero.
         allocate_with(layout, |full| unsafe { self.inner.alloc_zeroed(full) })
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        let (full, offset) = with_owner(layout).expect("layout was valid when allocated");
-        // SAFETY: `allocate_with` placed the owner and the offset, and the block is not used again.
-        let owner = unsafe {
-            let owner = owner_slot(block).read();
-            self.inner.dealloc(block.sub(offset), full);
-            owner
+        let (full, offset) = with_tag(layout).expect("layout was valid when allocated");
+        // SAFETY: `allocate_with` wrote the tag at `offset`, and the block is not used again.
+        let tag = unsafe {
+            let tag = tag_slot(block, offset).read();
+            self.inner.dealloc(block, full);
+            tag
         };
-        if let Some(budget) = owner {
-            budget.credit(layout.size());
+        if let Some(budget) = tag {
+            budget.credit(full.size());
         }
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let (full, offset) = with_owner(layout).expect("layout was valid when allocated");
-        let Some((new_full, _)) = Layout::from_size_align(new_size, layout.align())
+        let (full, offset) = with_tag(layout).expect("layout was valid when allocated");
+        let Some((new_full, new_offset)) = Layout::from_size_align(new_size, layout.align())
             .ok()
-            .and_then(with_owner)
+            .and_then(with_tag)
         else {
             return ptr::null_mut();
         };
-        // SAFETY: the alignment is unchanged, so the owner and offset are still where
-        // `allocate_with` placed them.
+        // SAFETY: `allocate_with` wrote the tag at `offset`, and `new_full` has room for it at
+        // `new_offset`.
         unsafe {
-            let base = self.inner.realloc(block.sub(offset), full, new_full.size());
-            if base.is_null() {
-                return base;
+            // Shrinking would cut the tag off, so it has to be read first.
+            let tag = ManuallyDrop::new(tag_slot(block, offset).read());
+            let block = self.inner.realloc(block, full, new_full.size());
+            if block.is_null() {
+                return block;
             }
-            let block = base.add(offset);
-            if let Some(budget) = &*owner_slot(block) {
-                budget.charge(new_size);
-                budget.credit(layout.size());
+            if let Some(budget) = &*tag {
+                budget.charge(new_full.size());
+                budget.credit(full.size());
             }
+            tag_slot(block, new_offset).write(ManuallyDrop::into_inner(tag));
             block
         }
     }
 }
 
-fn with_owner(layout: Layout) -> Option<(Layout, usize)> {
-    Layout::new::<Owner>().extend(layout).ok()
+/// The tag goes last so that blocks keep the address the inner allocator gave them.
+fn with_tag(layout: Layout) -> Option<(Layout, usize)> {
+    layout.extend(Layout::new::<Tag>()).ok()
 }
 
 fn allocate_with(layout: Layout, allocate: impl FnOnce(Layout) -> *mut u8) -> *mut u8 {
-    let Some((full, offset)) = with_owner(layout) else {
+    let Some((full, offset)) = with_tag(layout) else {
         return ptr::null_mut();
     };
-    let base = allocate(full);
-    if base.is_null() {
-        return base;
+    let block = allocate(full);
+    if block.is_null() {
+        return block;
     }
-    let owner = Budget::current();
-    if let Some(budget) = &owner {
-        budget.charge(layout.size());
+    let tag = Budget::current();
+    if let Some(budget) = &tag {
+        budget.charge(full.size());
     }
-    // SAFETY: `with_owner` reserved `offset` bytes, enough for an aligned owner.
-    unsafe {
-        let block = base.add(offset);
-        owner_slot(block).write(owner);
-        block
-    }
+    // SAFETY: `with_tag` reserved room for an aligned tag at `offset`.
+    unsafe { tag_slot(block, offset).write(tag) };
+    block
 }
 
-fn owner_slot(block: *mut u8) -> *mut Owner {
-    block.cast::<Owner>().wrapping_sub(1)
+fn tag_slot(block: *mut u8, offset: usize) -> *mut Tag {
+    block.wrapping_add(offset).cast()
 }

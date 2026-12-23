@@ -87,6 +87,7 @@ static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 - **Idle tasks are not evicted**, even if they hold most of the memory.
 - **Child tasks don't inherit the tenant.** Spawn them through the tenant as well.
 - **Only Rust allocations count**, not memory from C libraries or `mmap`.
+- **Every allocation in the program takes at least 8 extra bytes**, even outside a tenant.
 
 ## License
 

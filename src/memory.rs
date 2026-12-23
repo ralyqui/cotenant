@@ -13,8 +13,8 @@ use std::{
 #[derive(Debug)]
 #[repr(align(128))] // Keeps busy tenants off each other's cache lines.
 pub(crate) struct Budget {
-    used: AtomicUsize,
-    limit: usize,
+    mem_used: AtomicUsize,
+    mem_limit: usize,
     evicting: AtomicBool,
 }
 
@@ -23,10 +23,10 @@ thread_local! {
 }
 
 impl Budget {
-    pub(crate) fn new(limit: usize) -> Self {
+    pub(crate) fn new(mem_limit: usize) -> Self {
         Self {
-            used: AtomicUsize::new(0),
-            limit,
+            mem_used: AtomicUsize::new(0),
+            mem_limit,
             evicting: AtomicBool::new(false),
         }
     }
@@ -44,19 +44,19 @@ impl Budget {
     }
 
     pub(crate) fn charge(&self, bytes: usize) {
-        self.used.fetch_add(bytes, Relaxed);
+        self.mem_used.fetch_add(bytes, Relaxed);
     }
 
     pub(crate) fn credit(&self, bytes: usize) {
-        self.used.fetch_sub(bytes, Relaxed);
+        self.mem_used.fetch_sub(bytes, Relaxed);
     }
 
-    pub(crate) fn used(&self) -> usize {
-        self.used.load(Relaxed)
+    pub(crate) fn mem_used(&self) -> usize {
+        self.mem_used.load(Relaxed)
     }
 
-    pub(crate) fn limit(&self) -> usize {
-        self.limit
+    pub(crate) fn mem_limit(&self) -> usize {
+        self.mem_limit
     }
 
     pub(crate) fn start_eviction(&self) -> Option<Eviction<'_>> {
@@ -71,7 +71,7 @@ impl Budget {
     pub(crate) fn is_charged_for_allocations(self: &Arc<Self>) -> bool {
         let _scope = Scope::enter(self);
         let _probe = black_box(Box::new(0u8));
-        self.used() > 0
+        self.mem_used() > 0
     }
 }
 

@@ -60,11 +60,11 @@ impl Tenant {
 
     /// Includes what the runtime allocates while polling, so it may not return to zero.
     pub fn memory_used(&self) -> usize {
-        self.budget.used()
+        self.budget.mem_used()
     }
 
     pub fn memory_limit(&self) -> usize {
-        self.budget.limit()
+        self.budget.mem_limit()
     }
 
     pub(crate) fn evicts_running_tasks(&self) -> bool {
