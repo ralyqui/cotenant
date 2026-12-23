@@ -145,3 +145,15 @@ async fn blocks_keep_their_alignment_and_contents() {
         .unwrap();
     assert_eq!(tenant.memory_used(), 0);
 }
+
+#[cfg(feature = "tokio")]
+#[tokio::test]
+async fn spawned_tasks_belong_to_the_tenant() {
+    let tenant = Tenant::with_memory_limit(MB);
+
+    let data = tenant.spawn(async { vec![1u8; KB] }).await.unwrap();
+    assert_eq!(data.unwrap().len(), KB);
+
+    let leaking = timeout(Duration::from_secs(10), tenant.spawn(leak_forever()));
+    assert!(leaking.await.unwrap().unwrap().is_err());
+}

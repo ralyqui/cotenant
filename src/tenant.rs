@@ -10,6 +10,8 @@ use std::{
     },
 };
 
+#[cfg(feature = "tokio")]
+use crate::Evicted;
 use crate::Wrapped;
 
 /// A group of tasks that share one memory limit.
@@ -34,6 +36,16 @@ impl Tenant {
 
     pub fn wrap<F: Future>(&self, future: F) -> Wrapped<F> {
         Wrapped::new(self.clone(), future)
+    }
+
+    #[cfg(feature = "tokio")]
+    #[track_caller]
+    pub fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<Result<F::Output, Evicted>>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        tokio::spawn(self.wrap(future))
     }
 
     /// Includes what the runtime allocates while polling, so it may not return to zero.

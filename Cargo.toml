@@ -8,10 +8,18 @@ repository = "https://github.com/ralyqui/cotenant"
 keywords = ["async", "tokio", "allocator", "limits", "multi-tenant"]
 categories = ["asynchronous", "memory-management"]
 
+[features]
+tokio = ["dep:tokio"]
+
 [dependencies]
+tokio = { version = "1", optional = true, default-features = false, features = ["rt"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[[example]]
+name = "memory"
+required-features = ["tokio"]
 
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"
