@@ -4,6 +4,7 @@
 
 mod alloc;
 mod future;
+mod memory;
 mod tenant;
 
 pub use alloc::TenantAlloc;

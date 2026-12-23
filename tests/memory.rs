@@ -100,6 +100,27 @@ async fn weak_policy_lets_running_tasks_finish() {
 }
 
 #[tokio::test]
+async fn protected_task_outlives_others_of_its_tenant() {
+    let tenant = Tenant::with_memory_limit(MB);
+    let protected = tenant.clone().with_eviction_policy(EvictionPolicy::Weak);
+
+    let normal = tenant.run(std::future::pending::<()>());
+    let protected = protected.run(async {
+        let data = vec![1u8; 2 * MB];
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        data.len()
+    });
+    let both = async { tokio::join!(normal, protected) };
+    let (normal, protected) = timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the normal task should be evicted");
+    assert!(matches!(normal, Err(OverLimit::Evicted { .. })));
+    assert_eq!(protected, Ok(2 * MB));
+}
+
+#[tokio::test]
 async fn memory_is_credited_to_its_owner_whoever_frees_it() {
     let owner = Tenant::with_memory_limit(MB);
     let other = Tenant::with_memory_limit(MB);

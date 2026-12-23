@@ -21,9 +21,11 @@ use cotenant::{Tenant, TenantAlloc};
 #[global_allocator]
 static ALLOC: TenantAlloc<System> = TenantAlloc::new(System);
 
+const MB: usize = 1024 * 1024;
+
 #[tokio::main]
 async fn main() {
-    let tenant = Tenant::with_memory_limit(10_000_000);
+    let tenant = Tenant::with_memory_limit(50 * MB);
 
     match tenant.spawn(work()).await.unwrap() {
         Ok(output) => println!("finished: {output}"),
@@ -52,7 +54,7 @@ Choose what happens while a tenant is over its limit:
 | `Weak` | Refused | Keep running, and can go further over the limit |
 
 ```rust
-let tenant = Tenant::with_memory_limit(10_000_000)
+let tenant = Tenant::with_memory_limit(50 * MB)
     .with_eviction_policy(EvictionPolicy::Weak);
 ```
 

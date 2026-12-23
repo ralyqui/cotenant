@@ -4,10 +4,10 @@ use std::{
     sync::Arc,
 };
 
-use crate::tenant::Account;
+use crate::memory::Budget;
 
 /// Kept with each block because another tenant may be the one to free it.
-type Owner = Option<Arc<Account>>;
+type Owner = Option<Arc<Budget>>;
 
 /// Must be the `#[global_allocator]` for memory limits to work.
 #[derive(Debug)]
@@ -41,8 +41,8 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
             self.inner.dealloc(block.sub(offset), full);
             owner
         };
-        if let Some(account) = owner {
-            account.credit(layout.size());
+        if let Some(budget) = owner {
+            budget.credit(layout.size());
         }
     }
 
@@ -62,9 +62,9 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
                 return base;
             }
             let block = base.add(offset);
-            if let Some(account) = &*owner_slot(block) {
-                account.charge(new_size);
-                account.credit(layout.size());
+            if let Some(budget) = &*owner_slot(block) {
+                budget.charge(new_size);
+                budget.credit(layout.size());
             }
             block
         }
@@ -83,9 +83,9 @@ fn allocate_with(layout: Layout, allocate: impl FnOnce(Layout) -> *mut u8) -> *m
     if base.is_null() {
         return base;
     }
-    let owner = Account::current();
-    if let Some(account) = &owner {
-        account.charge(layout.size());
+    let owner = Budget::current();
+    if let Some(budget) = &owner {
+        budget.charge(layout.size());
     }
     // SAFETY: `with_owner` reserved `offset` bytes, enough for an aligned owner.
     unsafe {
