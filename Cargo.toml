@@ -2,7 +2,7 @@
 name = "cotenant"
 version = "0.1.0"
 edition = "2024"
-description = "Memory limits and CPU shares for groups of async tasks"
+description = "Memory limits for groups of async tasks"
 license = "Apache-2.0"
 repository = "https://github.com/ralyqui/cotenant"
 keywords = ["async", "tokio", "allocator", "limits", "multi-tenant"]
