@@ -11,13 +11,25 @@ use std::{
 };
 
 #[cfg(feature = "tokio")]
-use crate::Evicted;
+use crate::OverLimit;
 use crate::TenantFuture;
 
 /// A group of tasks that share one memory limit.
 #[derive(Clone, Debug)]
 pub struct Tenant {
     account: Arc<Account>,
+    policy: EvictionPolicy,
+}
+
+/// What happens while a tenant is over its limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EvictionPolicy {
+    /// Refuses new tasks and evicts running ones until the tenant is back under its limit.
+    #[default]
+    Strict,
+    /// Only refuses new tasks. Running ones can still go further over the limit.
+    Weak,
 }
 
 impl Tenant {
@@ -31,7 +43,16 @@ impl Tenant {
             account.is_charged_for_allocations(),
             "TenantAlloc must be the #[global_allocator] for memory limits to work"
         );
-        Self { account }
+        Self {
+            account,
+            policy: EvictionPolicy::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_eviction_policy(mut self, policy: EvictionPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     pub fn run<F: Future>(&self, future: F) -> TenantFuture<F> {
@@ -40,7 +61,7 @@ impl Tenant {
 
     #[cfg(feature = "tokio")]
     #[track_caller]
-    pub fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<Result<F::Output, Evicted>>
+    pub fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<Result<F::Output, OverLimit>>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
@@ -55,6 +76,10 @@ impl Tenant {
 
     pub fn memory_limit(&self) -> usize {
         self.account.limit
+    }
+
+    pub(crate) fn evicts_running_tasks(&self) -> bool {
+        self.policy == EvictionPolicy::Strict
     }
 
     pub(crate) fn enter(&self) -> Scope {

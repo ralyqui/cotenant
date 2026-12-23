@@ -7,5 +7,5 @@ mod future;
 mod tenant;
 
 pub use alloc::TenantAlloc;
-pub use future::{Evicted, TenantFuture};
-pub use tenant::Tenant;
+pub use future::{OverLimit, TenantFuture};
+pub use tenant::{EvictionPolicy, Tenant};

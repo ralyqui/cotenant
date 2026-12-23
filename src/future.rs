@@ -11,6 +11,7 @@ use crate::Tenant;
 #[must_use = "futures do nothing unless polled"]
 pub struct TenantFuture<F> {
     tenant: Tenant,
+    started: bool,
     // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
 }
@@ -19,20 +20,31 @@ impl<F> TenantFuture<F> {
     pub(crate) fn new(tenant: Tenant, future: F) -> Self {
         Self {
             tenant,
+            started: false,
             future: Some(future),
         }
     }
 }
 
 impl<F: Future> Future for TenantFuture<F> {
-    type Output = Result<F::Output, Evicted>;
+    type Output = Result<F::Output, OverLimit>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // SAFETY: `future` is only polled or dropped in place, never moved.
-        let (tenant, mut slot) = unsafe {
+        let (tenant, started, mut slot) = unsafe {
             let this = self.get_unchecked_mut();
-            (&this.tenant, Pin::new_unchecked(&mut this.future))
+            (
+                &this.tenant,
+                &mut this.started,
+                Pin::new_unchecked(&mut this.future),
+            )
         };
+        if !*started && let Some((used, limit)) = over_limit(tenant) {
+            slot.set(None);
+            return Poll::Ready(Err(OverLimit::Refused { used, limit }));
+        }
+        *started = true;
+
         let future = slot
             .as_mut()
             .as_pin_mut()
@@ -48,7 +60,7 @@ impl<F: Future> Future for TenantFuture<F> {
             slot.set(None);
             return Poll::Ready(Ok(output));
         }
-        if over_limit(tenant).is_none() {
+        if !tenant.evicts_running_tasks() || over_limit(tenant).is_none() {
             return Poll::Pending;
         }
         let Some(_eviction) = tenant.start_eviction() else {
@@ -57,35 +69,38 @@ impl<F: Future> Future for TenantFuture<F> {
             return Poll::Pending;
         };
         // The previous eviction may have freed enough.
-        let Some(evicted) = over_limit(tenant) else {
+        let Some((used, limit)) = over_limit(tenant) else {
             return Poll::Pending;
         };
         slot.set(None);
-        Poll::Ready(Err(evicted))
+        Poll::Ready(Err(OverLimit::Evicted { used, limit }))
     }
 }
 
-fn over_limit(tenant: &Tenant) -> Option<Evicted> {
+/// Returns the used bytes and the limit.
+fn over_limit(tenant: &Tenant) -> Option<(usize, usize)> {
     let (used, limit) = (tenant.memory_used(), tenant.memory_limit());
-    (used > limit).then_some(Evicted { used, limit })
+    (used > limit).then_some((used, limit))
 }
 
+/// Why a task was stopped. `used` counts the whole tenant, not only this task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Evicted {
-    /// Bytes the whole tenant was using, not only this task.
-    pub used: usize,
-    pub limit: usize,
+pub enum OverLimit {
+    /// The task was dropped while running.
+    Evicted { used: usize, limit: usize },
+    /// The task never ran.
+    Refused { used: usize, limit: usize },
 }
 
-impl fmt::Display for Evicted {
+impl fmt::Display for OverLimit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "evicted: tenant used {} of {} bytes",
-            self.used, self.limit
-        )
+        let (action, used, limit) = match self {
+            Self::Evicted { used, limit } => ("evicted", used, limit),
+            Self::Refused { used, limit } => ("refused", used, limit),
+        };
+        write!(f, "{action}: tenant used {used} of {limit} bytes")
     }
 }
 
-impl Error for Evicted {}
+impl Error for OverLimit {}

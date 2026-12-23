@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use cotenant::{Tenant, TenantAlloc};
+use cotenant::{EvictionPolicy, OverLimit, Tenant, TenantAlloc};
 use tokio::time::{sleep, timeout};
 
 #[global_allocator]
@@ -35,12 +35,11 @@ async fn leaking_tenant_is_evicted_while_another_finishes() {
         data.len()
     }));
 
-    let evicted = timeout(Duration::from_secs(10), leaking)
+    let result = timeout(Duration::from_secs(10), leaking)
         .await
         .expect("the leaking task should be evicted")
-        .unwrap()
-        .unwrap_err();
-    assert!(evicted.used > evicted.limit);
+        .unwrap();
+    assert!(matches!(result, Err(OverLimit::Evicted { used, limit }) if used > limit));
     assert!(leaky.memory_used() <= RUNTIME_SLACK);
 
     assert_eq!(working.await.unwrap(), Ok(MB));
@@ -66,6 +65,38 @@ async fn tasks_of_one_tenant_share_its_limit() {
     // Two tasks fit in 10 MB, so at most two of the four may go.
     assert!((1..=2).contains(&evicted), "{evicted} tasks were evicted");
     assert!(tenant.memory_used() <= RUNTIME_SLACK);
+}
+
+#[tokio::test]
+async fn full_tenant_refuses_new_tasks_until_memory_is_freed() {
+    for policy in [EvictionPolicy::Strict, EvictionPolicy::Weak] {
+        let tenant = Tenant::with_memory_limit(MB).with_eviction_policy(policy);
+        let data = tenant.run(async { vec![1u8; 2 * MB] }).await.unwrap();
+
+        let mut ran = false;
+        let result = tenant.run(async { ran = true }).await;
+        assert!(matches!(result, Err(OverLimit::Refused { .. })));
+        assert!(!ran);
+
+        drop(data);
+        assert!(tenant.run(async {}).await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn weak_policy_lets_running_tasks_finish() {
+    let tenant = Tenant::with_memory_limit(MB).with_eviction_policy(EvictionPolicy::Weak);
+    let result = tenant
+        .run(async {
+            let mut data = Vec::new();
+            for _ in 0..3 {
+                data.push(vec![1u8; MB]);
+                tokio::task::yield_now().await;
+            }
+            data.len()
+        })
+        .await;
+    assert_eq!(result, Ok(3));
 }
 
 #[tokio::test]

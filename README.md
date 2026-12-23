@@ -27,7 +27,7 @@ async fn main() {
 
     match tenant.spawn(work()).await.unwrap() {
         Ok(output) => println!("finished: {output}"),
-        Err(evicted) => println!("{evicted}"),
+        Err(over_limit) => println!("{over_limit}"),
     }
 }
 
@@ -40,6 +40,20 @@ More in [`examples`](examples):
 
 ```sh
 cargo run --example memory --features tokio
+```
+
+### Eviction policy
+
+Choose what happens while a tenant is over its limit:
+
+| Policy | New tasks | Running tasks |
+|---|---|---|
+| `Strict` (default) | Refused | Evicted one at a time until the tenant is under its limit |
+| `Weak` | Refused | Keep running, and can go further over the limit |
+
+```rust
+let tenant = Tenant::with_memory_limit(10_000_000)
+    .with_eviction_policy(EvictionPolicy::Weak);
 ```
 
 ### Other runtimes
@@ -63,7 +77,7 @@ static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 
 - While a task is polled, its thread is marked with the task's tenant.
 - Every allocation is charged to that tenant and remembers it, so the right tenant is credited no matter who frees the memory.
-- After each poll, a task is evicted if its tenant is over the limit.
+- A new task is refused if its tenant is over the limit. With the `Strict` policy, running tasks are also checked after each poll.
 
 ## Limitations
 
