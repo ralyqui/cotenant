@@ -88,8 +88,10 @@ fn over_limit(tenant: &Tenant) -> Option<(usize, usize)> {
 #[non_exhaustive]
 pub enum OverLimit {
     /// The task was dropped while running.
+    #[non_exhaustive]
     Evicted { used: usize, limit: usize },
     /// The task never ran.
+    #[non_exhaustive]
     Refused { used: usize, limit: usize },
 }
 

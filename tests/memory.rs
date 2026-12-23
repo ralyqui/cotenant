@@ -41,7 +41,7 @@ async fn leaking_tenant_is_evicted_while_another_finishes() {
         .await
         .expect("the leaking task should be evicted")
         .unwrap();
-    assert!(matches!(result, Err(OverLimit::Evicted { used, limit }) if used > limit));
+    assert!(matches!(result, Err(OverLimit::Evicted { used, limit, .. }) if used > limit));
     assert!(leaky.memory_used() <= RUNTIME_SLACK);
 
     assert_eq!(working.await.unwrap(), Ok(MB));
