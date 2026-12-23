@@ -12,7 +12,7 @@ use std::{
 
 #[cfg(feature = "tokio")]
 use crate::Evicted;
-use crate::Wrapped;
+use crate::TenantFuture;
 
 /// A group of tasks that share one memory limit.
 #[derive(Clone, Debug)]
@@ -34,8 +34,8 @@ impl Tenant {
         Self { account }
     }
 
-    pub fn wrap<F: Future>(&self, future: F) -> Wrapped<F> {
-        Wrapped::new(self.clone(), future)
+    pub fn run<F: Future>(&self, future: F) -> TenantFuture<F> {
+        TenantFuture::new(self.clone(), future)
     }
 
     #[cfg(feature = "tokio")]
@@ -45,7 +45,7 @@ impl Tenant {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        tokio::spawn(self.wrap(future))
+        tokio::spawn(self.run(future))
     }
 
     /// Includes what the runtime allocates while polling, so it may not return to zero.

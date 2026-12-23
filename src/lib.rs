@@ -3,9 +3,9 @@
 //! Limits are soft: a task can only be stopped between polls.
 
 mod alloc;
+mod future;
 mod tenant;
-mod wrap;
 
 pub use alloc::TenantAlloc;
+pub use future::{Evicted, TenantFuture};
 pub use tenant::Tenant;
-pub use wrap::{Evicted, Wrapped};

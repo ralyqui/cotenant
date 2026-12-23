@@ -28,8 +28,8 @@ async fn leaking_tenant_is_evicted_while_another_finishes() {
     let leaky = Tenant::with_memory_limit(10 * MB);
     let healthy = Tenant::with_memory_limit(10 * MB);
 
-    let leaking = tokio::spawn(leaky.wrap(leak_forever()));
-    let working = tokio::spawn(healthy.wrap(async {
+    let leaking = tokio::spawn(leaky.run(leak_forever()));
+    let working = tokio::spawn(healthy.run(async {
         let data = vec![1u8; MB];
         sleep(Duration::from_millis(50)).await;
         data.len()
@@ -52,7 +52,7 @@ async fn tasks_of_one_tenant_share_its_limit() {
     let tenant = Tenant::with_memory_limit(10 * MB);
     let tasks: Vec<_> = (0..4)
         .map(|_| {
-            tokio::spawn(tenant.wrap(async {
+            tokio::spawn(tenant.run(async {
                 let _data = vec![1u8; 4 * MB];
                 sleep(Duration::from_millis(200)).await;
             }))
@@ -73,10 +73,10 @@ async fn memory_is_credited_to_its_owner_whoever_frees_it() {
     let owner = Tenant::with_memory_limit(MB);
     let other = Tenant::with_memory_limit(MB);
 
-    let data = owner.wrap(async { vec![1u8; 10 * KB] }).await.unwrap();
+    let data = owner.run(async { vec![1u8; 10 * KB] }).await.unwrap();
     assert_eq!(owner.memory_used(), 10 * KB);
 
-    other.wrap(async move { drop(data) }).await.unwrap();
+    other.run(async move { drop(data) }).await.unwrap();
     assert_eq!(owner.memory_used(), 0);
     assert_eq!(other.memory_used(), 0);
 }
@@ -87,11 +87,11 @@ async fn resizing_keeps_the_original_owner() {
     let other = Tenant::with_memory_limit(MB);
 
     let mut data = owner
-        .wrap(async { Vec::<u8>::with_capacity(KB) })
+        .run(async { Vec::<u8>::with_capacity(KB) })
         .await
         .unwrap();
     let data = other
-        .wrap(async move {
+        .run(async move {
             data.reserve_exact(20 * KB);
             data
         })
@@ -106,7 +106,7 @@ async fn resizing_keeps_the_original_owner() {
 #[tokio::test]
 async fn memory_can_outlive_every_tenant_handle() {
     let tenant = Tenant::with_memory_limit(MB);
-    let data = tenant.wrap(async { vec![7u8; KB] }).await.unwrap();
+    let data = tenant.run(async { vec![7u8; KB] }).await.unwrap();
     drop(tenant);
     assert!(data.iter().all(|&byte| byte == 7));
 }
@@ -114,7 +114,7 @@ async fn memory_can_outlive_every_tenant_handle() {
 #[tokio::test]
 async fn panicking_task_does_not_keep_the_thread_charged() {
     let tenant = Tenant::with_memory_limit(MB);
-    let task = tokio::spawn(tenant.wrap(async { panic!("expected by this test") }));
+    let task = tokio::spawn(tenant.run(async { panic!("expected by this test") }));
     assert!(task.await.unwrap_err().is_panic());
 
     let before = tenant.memory_used();
@@ -126,7 +126,7 @@ async fn panicking_task_does_not_keep_the_thread_charged() {
 async fn blocks_keep_their_alignment_and_contents() {
     let tenant = Tenant::with_memory_limit(MB);
     tenant
-        .wrap(async {
+        .run(async {
             for align in (0..=12).map(|shift| 1 << shift) {
                 let layout = Layout::from_size_align(100, align).unwrap();
                 // SAFETY: the block stays within its size and is freed with its latest layout.

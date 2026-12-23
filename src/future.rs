@@ -9,13 +9,13 @@ use crate::Tenant;
 
 #[derive(Debug)]
 #[must_use = "futures do nothing unless polled"]
-pub struct Wrapped<F> {
+pub struct TenantFuture<F> {
     tenant: Tenant,
-    // Emptied when done, to free the task's memory before the wrapper is dropped.
+    // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
 }
 
-impl<F> Wrapped<F> {
+impl<F> TenantFuture<F> {
     pub(crate) fn new(tenant: Tenant, future: F) -> Self {
         Self {
             tenant,
@@ -24,7 +24,7 @@ impl<F> Wrapped<F> {
     }
 }
 
-impl<F: Future> Future for Wrapped<F> {
+impl<F: Future> Future for TenantFuture<F> {
     type Output = Result<F::Output, Evicted>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -36,7 +36,7 @@ impl<F: Future> Future for Wrapped<F> {
         let future = slot
             .as_mut()
             .as_pin_mut()
-            .expect("wrapped future polled after it finished");
+            .expect("future polled after it finished");
 
         let poll = {
             let _scope = tenant.enter();

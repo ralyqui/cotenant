@@ -44,10 +44,10 @@ cargo run --example memory --features tokio
 
 ### Other runtimes
 
-`Tenant::wrap` returns a regular future and needs no features, so you can hand it to any runtime:
+`Tenant::run` returns a regular future and needs no features, so you can hand it to any runtime:
 
 ```rust
-smol::spawn(tenant.wrap(work()));
+smol::spawn(tenant.run(work()));
 ```
 
 ### Other allocators
