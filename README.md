@@ -6,15 +6,19 @@
 
 Per-tenant memory limits for async Rust, on Tokio or any other runtime.
 
-Put the tasks of one customer, request or plugin into a tenant, and give that tenant a memory limit. If it goes over, one of its tasks is dropped and its memory is freed. Everyone else keeps running.
+One huge export or query can take down a whole async server. Put each customer's tasks into a tenant with a memory limit, and when it goes over, one of its tasks is stopped. Everyone else keeps running.
 
-> Cotenant is at an early stage, and its API may change.
+See the [documentation](https://docs.rs/cotenant) for the full API.
 
 ## Usage
+
+Add Cotenant to your project. The `tokio` feature adds `spawn`, and you can leave it out on other runtimes:
 
 ```sh
 cargo add cotenant --features tokio
 ```
+
+Then make `TenantAlloc` your global allocator, so that Cotenant can count memory, and spawn tasks through a tenant:
 
 ```rust
 use std::alloc::System;
@@ -117,18 +121,11 @@ smol::spawn(tenant.run(work()));
 static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 ```
 
-## How it works
-
-- While a task is polled, its thread is marked with the task's tenant.
-- Every allocation is charged to that tenant and remembers it, so the right tenant is credited no matter who frees the memory.
-- The limit is checked before a task starts and after each poll. If the tenant is over it, a new task is refused, and a running one is chosen, woken up and dropped.
-
 ## Limitations
 
-- **Limits are soft.** A task can only be stopped between polls, so it can go over the limit within one.
-- **Child tasks are only counted if you [ask for it](#child-tasks).**
-- **Only Rust allocations count**, not memory from C libraries or `mmap`.
-- **Every allocation in the program takes at least 8 extra bytes**, even outside a tenant.
+- **Limits are soft.** Tasks can only be stopped between polls.
+- **Only Rust allocations count**, not C libraries or `mmap`.
+- **Every allocation takes at least 8 extra bytes**, even outside a tenant.
 
 ## License
 
