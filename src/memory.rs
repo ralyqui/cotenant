@@ -2,20 +2,24 @@ use std::{
     cell::Cell,
     hint::black_box,
     sync::{
-        Arc,
-        atomic::{
-            AtomicBool, AtomicIsize, AtomicUsize,
-            Ordering::{Acquire, Relaxed, Release},
-        },
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed},
     },
 };
+
+use crate::eviction::Tasks;
+
+pub(crate) struct Overrun {
+    pub(crate) used: usize,
+    pub(crate) limit: usize,
+}
 
 #[derive(Debug)]
 #[repr(align(128))] // Keeps busy tenants off each other's cache lines.
 pub(crate) struct Budget {
     mem_used: AtomicIsize,
     mem_limit: usize,
-    evicting: AtomicBool,
+    tasks: Mutex<Tasks>,
 }
 
 impl Budget {
@@ -23,7 +27,7 @@ impl Budget {
         Self {
             mem_used: AtomicIsize::new(0),
             mem_limit,
-            evicting: AtomicBool::new(false),
+            tasks: Mutex::default(),
         }
     }
 
@@ -36,20 +40,20 @@ impl Budget {
         self.mem_limit
     }
 
+    pub(crate) fn overrun(&self) -> Option<Overrun> {
+        let (used, limit) = (self.mem_used(), self.mem_limit);
+        (used > limit).then_some(Overrun { used, limit })
+    }
+
+    pub(crate) fn tasks(&self) -> MutexGuard<'_, Tasks> {
+        self.tasks.lock().unwrap()
+    }
+
     pub(crate) fn is_charged_for_allocations(self: &Arc<Self>) -> bool {
         let scope = Scope::enter(&Arc::new(TaskMemory::new(Arc::clone(self))));
         let _probe = black_box(Box::new(0u8));
         drop(scope);
         self.mem_used() > 0
-    }
-
-    pub(crate) fn start_eviction(&self) -> Option<Eviction<'_>> {
-        if self.evicting.swap(true, Acquire) {
-            return None;
-        }
-        Some(Eviction {
-            evicting: &self.evicting,
-        })
     }
 }
 
@@ -77,9 +81,16 @@ impl TaskMemory {
         }
     }
 
+    pub(crate) fn budget(&self) -> &Arc<Budget> {
+        &self.budget
+    }
+
+    pub(crate) fn mem_used(&self) -> usize {
+        self.mem_used.load(Relaxed)
+    }
+
     #[inline]
     pub(crate) fn current() -> Option<Arc<Self>> {
-        // Fails while the thread is shutting down, when no task can be running.
         CURRENT
             .try_with(|current| {
                 let task = current.take();
@@ -146,16 +157,5 @@ impl Drop for Scope {
         if let Some(task) = CURRENT.replace(self.previous.take()) {
             task.report();
         }
-    }
-}
-
-/// Keeps tasks that notice the same overrun at once from all being evicted.
-pub(crate) struct Eviction<'a> {
-    evicting: &'a AtomicBool,
-}
-
-impl Drop for Eviction<'_> {
-    fn drop(&mut self) {
-        self.evicting.store(false, Release);
     }
 }

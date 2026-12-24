@@ -49,16 +49,24 @@ cargo run --example memory --features tokio
 
 ### Eviction policy
 
-Choose what happens while a tenant is over its limit:
+Choose which task is evicted first while a tenant is over its limit. New tasks are always refused.
 
-| Policy | New tasks | Running tasks |
-|---|---|---|
-| `Strict` (default) | Refused | Evicted one at a time until the tenant is under its limit |
-| `Weak` | Refused | Keep running, and can go further over the limit |
+| Policy | Evicted first |
+|---|---|
+| `Largest` (default) | The task using the most memory |
+| `Newest` | The task that started last |
+| `Oldest` | The task that started first |
+| `NoEviction` | None, so running tasks can go further over the limit |
 
 ```rust
 let tenant = Tenant::with_memory_limit(50 * MB)
-    .with_eviction_policy(EvictionPolicy::Weak);
+    .with_eviction_policy(EvictionPolicy::Newest);
+```
+
+Tasks that must not be evicted can be protected:
+
+```rust
+tenant.protected().spawn(work());
 ```
 
 ### Other runtimes
@@ -82,12 +90,11 @@ static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 
 - While a task is polled, its thread is marked with the task's tenant.
 - Every allocation is charged to that tenant and remembers it, so the right tenant is credited no matter who frees the memory.
-- A new task is refused if its tenant is over the limit. With the `Strict` policy, running tasks are also checked after each poll.
+- The limit is checked before a task starts and after each poll. If the tenant is over it, a new task is refused, and a running one is chosen, woken up and dropped.
 
 ## Limitations
 
 - **Limits are soft.** A task can only be stopped between polls, so it can go over the limit within one.
-- **Idle tasks are not evicted**, even if they hold most of the memory.
 - **Child tasks don't inherit the tenant.** Spawn them through the tenant as well.
 - **Only Rust allocations count**, not memory from C libraries or `mmap`.
 - **Every allocation in the program takes at least 8 extra bytes**, even outside a tenant.

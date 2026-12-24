@@ -2,32 +2,31 @@ use std::{
     error::Error,
     fmt,
     pin::Pin,
-    sync::Arc,
     task::{Context, Poll},
 };
 
 use crate::{
     Tenant,
-    memory::{Scope, TaskMemory},
+    eviction::RunningTask,
+    memory::{Overrun, Scope},
 };
 
 #[derive(Debug)]
 #[must_use = "futures do nothing unless polled"]
 pub struct TenantFuture<F> {
     tenant: Tenant,
-    memory: Arc<TaskMemory>,
-    started: bool,
     // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
+    // Set once the task starts. Comes after `future` so that its memory is freed first.
+    running: Option<RunningTask>,
 }
 
 impl<F> TenantFuture<F> {
     pub(crate) fn new(tenant: Tenant, future: F) -> Self {
         Self {
-            memory: tenant.new_task(),
             tenant,
-            started: false,
             future: Some(future),
+            running: None,
         }
     }
 }
@@ -37,59 +36,52 @@ impl<F: Future> Future for TenantFuture<F> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // SAFETY: `future` is only polled or dropped in place, never moved.
-        let (tenant, memory, started, mut slot) = unsafe {
+        let (tenant, mut slot, running) = unsafe {
             let this = self.get_unchecked_mut();
             (
                 &this.tenant,
-                &this.memory,
-                &mut this.started,
                 Pin::new_unchecked(&mut this.future),
+                &mut this.running,
             )
         };
-        if !*started && let Some((used, limit)) = over_limit(tenant) {
-            slot.set(None);
-            return Poll::Ready(Err(LimitExceeded::Refused { used, limit }));
-        }
-        *started = true;
-
-        let future = slot
-            .as_mut()
-            .as_pin_mut()
-            .expect("future polled after it finished");
-
-        let poll = {
-            let _scope = Scope::enter(memory);
-            future.poll(cx)
+        let task = if let Some(task) = running {
+            task.set_waker(cx.waker());
+            task
+        } else {
+            if let Some(Overrun { used, limit }) = tenant.overrun() {
+                slot.set(None);
+                return Poll::Ready(Err(LimitExceeded::Refused { used, limit }));
+            }
+            running.insert(tenant.start_task(cx.waker()))
         };
 
-        // Evicting finished work would free nothing more.
-        if let Poll::Ready(output) = poll {
-            slot.set(None);
-            memory.report();
-            return Poll::Ready(Ok(output));
+        // It may have been chosen while idle.
+        let mut eviction = task.pending_eviction();
+        if eviction.is_none() {
+            let future = slot
+                .as_mut()
+                .as_pin_mut()
+                .expect("future polled after it finished");
+            let poll = {
+                let _scope = Scope::enter(task.memory());
+                future.poll(cx)
+            };
+            if let Poll::Ready(output) = poll {
+                slot.set(None);
+                *running = None;
+                return Poll::Ready(Ok(output));
+            }
+            task.evict_if_needed();
+            eviction = task.pending_eviction();
         }
-        if !tenant.evicts_running_tasks() || over_limit(tenant).is_none() {
-            return Poll::Pending;
-        }
-        let Some(_eviction) = tenant.start_eviction() else {
-            // Otherwise an idle task would never check again.
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        };
-        // The previous eviction may have freed enough.
-        let Some((used, limit)) = over_limit(tenant) else {
+
+        let Some(Overrun { used, limit }) = eviction else {
             return Poll::Pending;
         };
         slot.set(None);
-        memory.report();
+        *running = None;
         Poll::Ready(Err(LimitExceeded::Evicted { used, limit }))
     }
-}
-
-/// Returns the used bytes and the limit.
-fn over_limit(tenant: &Tenant) -> Option<(usize, usize)> {
-    let (used, limit) = (tenant.memory_used(), tenant.memory_limit());
-    (used > limit).then_some((used, limit))
 }
 
 /// Why a task was stopped. `used` counts the whole tenant, not only this task.

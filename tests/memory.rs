@@ -1,5 +1,6 @@
 use std::{
     alloc::{Layout, System, alloc, dealloc, realloc},
+    task::{Context, Waker},
     time::Duration,
 };
 
@@ -71,7 +72,7 @@ async fn tasks_of_one_tenant_share_its_limit() {
 
 #[tokio::test]
 async fn full_tenant_refuses_new_tasks_until_memory_is_freed() {
-    for policy in [EvictionPolicy::Strict, EvictionPolicy::Weak] {
+    for policy in [EvictionPolicy::Largest, EvictionPolicy::NoEviction] {
         let tenant = Tenant::with_memory_limit(MB).with_eviction_policy(policy);
         let data = tenant.run(async { vec![1u8; 2 * MB] }).await.unwrap();
 
@@ -85,10 +86,102 @@ async fn full_tenant_refuses_new_tasks_until_memory_is_freed() {
     }
 }
 
+async fn hold(bytes: usize) {
+    let _data = vec![1u8; bytes];
+    std::future::pending().await
+}
+
+/// Lets every other task run until it waits.
+async fn settle() {
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+}
+
 #[tokio::test]
-async fn weak_policy_lets_running_tasks_finish() {
-    let tenant = Tenant::with_memory_limit(MB).with_eviction_policy(EvictionPolicy::Weak);
+async fn policy_chooses_which_idle_task_is_evicted() {
+    for (policy, evicted) in [
+        (EvictionPolicy::Largest, Some(1)),
+        (EvictionPolicy::Newest, Some(2)),
+        (EvictionPolicy::Oldest, Some(0)),
+        (EvictionPolicy::NoEviction, None),
+    ] {
+        let tenant = Tenant::with_memory_limit(1000 * KB).with_eviction_policy(policy);
+        let mut idle = Vec::new();
+        for size in [200, 400, 100] {
+            idle.push(tokio::spawn(tenant.run(hold(size * KB))));
+            settle().await;
+        }
+        let growing = tokio::spawn(tenant.protected().run(hold(350 * KB)));
+        settle().await;
+
+        let finished: Vec<_> = (0..3).filter(|&i| idle[i].is_finished()).collect();
+        assert_eq!(finished, Vec::from_iter(evicted), "{policy:?}");
+        assert!(!growing.is_finished());
+        if let Some(i) = evicted {
+            let result = idle.swap_remove(i).await.unwrap();
+            assert!(matches!(result, Err(LimitExceeded::Evicted { .. })));
+        }
+        growing.abort();
+        idle.iter().for_each(|task| task.abort());
+    }
+}
+
+#[tokio::test]
+async fn evicts_until_the_tenant_is_under_its_limit() {
+    let tenant = Tenant::with_memory_limit(1000 * KB).with_eviction_policy(EvictionPolicy::Oldest);
+    let mut idle = Vec::new();
+    for _ in 0..4 {
+        idle.push(tokio::spawn(tenant.run(hold(200 * KB))));
+        settle().await;
+    }
+    let growing = tokio::spawn(tenant.run(hold(700 * KB)));
+    settle().await;
+
+    let finished: Vec<_> = idle.iter().map(|task| task.is_finished()).collect();
+    assert_eq!(finished, [true, true, true, false]);
+    assert!(!growing.is_finished());
+    assert!(tenant.memory_used() <= tenant.memory_limit());
+}
+
+#[tokio::test]
+async fn canceling_the_chosen_task_moves_on_to_the_next() {
+    let tenant = Tenant::with_memory_limit(1000 * KB);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut largest = Box::pin(tenant.run(hold(500 * KB)));
+    let mut second = Box::pin(tenant.run(hold(400 * KB)));
+    let mut growing = Box::pin(tenant.protected().run(hold(900 * KB)));
+    assert!(largest.as_mut().poll(&mut cx).is_pending());
+    assert!(second.as_mut().poll(&mut cx).is_pending());
+    assert!(growing.as_mut().poll(&mut cx).is_pending());
+
+    drop(largest);
+    assert!(second.as_mut().poll(&mut cx).is_ready());
+    assert!(growing.as_mut().poll(&mut cx).is_pending());
+}
+
+#[tokio::test]
+async fn chosen_task_continues_if_enough_was_freed_meanwhile() {
+    let tenant = Tenant::with_memory_limit(1000 * KB);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut largest = Box::pin(tenant.run(hold(600 * KB)));
+    let mut growing = Box::pin(tenant.protected().run(hold(500 * KB)));
+    assert!(largest.as_mut().poll(&mut cx).is_pending());
+    assert!(growing.as_mut().poll(&mut cx).is_pending());
+
+    drop(growing);
+    assert!(largest.as_mut().poll(&mut cx).is_pending());
+
+    let mut growing = Box::pin(tenant.protected().run(hold(500 * KB)));
+    assert!(growing.as_mut().poll(&mut cx).is_pending());
+    assert!(largest.as_mut().poll(&mut cx).is_ready());
+}
+
+#[tokio::test]
+async fn protected_task_can_go_over_the_limit() {
+    let tenant = Tenant::with_memory_limit(MB);
     let result = tenant
+        .protected()
         .run(async {
             let mut data = Vec::new();
             for _ in 0..3 {
@@ -99,27 +192,6 @@ async fn weak_policy_lets_running_tasks_finish() {
         })
         .await;
     assert_eq!(result, Ok(3));
-}
-
-#[tokio::test]
-async fn protected_task_outlives_others_of_its_tenant() {
-    let tenant = Tenant::with_memory_limit(MB);
-    let protected = tenant.clone().with_eviction_policy(EvictionPolicy::Weak);
-
-    let normal = tenant.run(std::future::pending::<()>());
-    let protected = protected.run(async {
-        let data = vec![1u8; 2 * MB];
-        for _ in 0..3 {
-            tokio::task::yield_now().await;
-        }
-        data.len()
-    });
-    let both = async { tokio::join!(normal, protected) };
-    let (normal, protected) = timeout(Duration::from_secs(10), both)
-        .await
-        .expect("the normal task should be evicted");
-    assert!(matches!(normal, Err(LimitExceeded::Evicted { .. })));
-    assert_eq!(protected, Ok(2 * MB));
 }
 
 #[tokio::test]

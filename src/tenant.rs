@@ -1,28 +1,18 @@
-use std::sync::Arc;
+use std::{sync::Arc, task::Waker};
 
 #[cfg(feature = "tokio")]
 use crate::LimitExceeded;
 use crate::{
-    TenantFuture,
-    memory::{Budget, Eviction, TaskMemory},
+    EvictionPolicy, TenantFuture,
+    eviction::RunningTask,
+    memory::{Budget, Overrun},
 };
 
 /// A group of tasks that share one memory limit.
 #[derive(Clone, Debug)]
 pub struct Tenant {
     budget: Arc<Budget>,
-    policy: EvictionPolicy,
-}
-
-/// What happens while a tenant is over its limit.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum EvictionPolicy {
-    /// Refuses new tasks and evicts running ones until the tenant is back under its limit.
-    #[default]
-    Strict,
-    /// Only refuses new tasks. Running ones can still go further over the limit.
-    Weak,
+    protected: bool,
 }
 
 impl Tenant {
@@ -35,14 +25,24 @@ impl Tenant {
         );
         Self {
             budget,
-            policy: EvictionPolicy::default(),
+            protected: false,
         }
     }
 
+    /// Applies to the whole tenant, including its other handles.
     #[must_use]
-    pub fn with_eviction_policy(mut self, policy: EvictionPolicy) -> Self {
-        self.policy = policy;
+    pub fn with_eviction_policy(self, policy: EvictionPolicy) -> Self {
+        self.budget.tasks().set_policy(policy);
         self
+    }
+
+    /// Returns a handle to the same tenant whose tasks are never evicted, only refused.
+    #[must_use]
+    pub fn protected(&self) -> Self {
+        Self {
+            budget: Arc::clone(&self.budget),
+            protected: true,
+        }
     }
 
     pub fn run<F: Future>(&self, future: F) -> TenantFuture<F> {
@@ -70,15 +70,11 @@ impl Tenant {
         self.budget.mem_limit()
     }
 
-    pub(crate) fn evicts_running_tasks(&self) -> bool {
-        self.policy == EvictionPolicy::Strict
+    pub(crate) fn overrun(&self) -> Option<Overrun> {
+        self.budget.overrun()
     }
 
-    pub(crate) fn new_task(&self) -> Arc<TaskMemory> {
-        Arc::new(TaskMemory::new(Arc::clone(&self.budget)))
-    }
-
-    pub(crate) fn start_eviction(&self) -> Option<Eviction<'_>> {
-        self.budget.start_eviction()
+    pub(crate) fn start_task(&self, waker: &Waker) -> RunningTask {
+        RunningTask::start(&self.budget, self.protected, waker)
     }
 }
