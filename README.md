@@ -4,7 +4,7 @@
 [![docs.rs](https://img.shields.io/docsrs/cotenant)](https://docs.rs/cotenant)
 [![CI](https://github.com/ralyqui/cotenant/actions/workflows/ci.yml/badge.svg)](https://github.com/ralyqui/cotenant/actions/workflows/ci.yml)
 
-Memory limits for groups of async tasks in Rust.
+Per-tenant memory limits for async Rust, on Tokio or any other runtime.
 
 Put the tasks of one customer, request or plugin into a tenant, and give that tenant a memory limit. If it goes over, one of its tasks is dropped and its memory is freed. Everyone else keeps running.
 

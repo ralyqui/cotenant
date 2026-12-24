@@ -8,7 +8,10 @@ use std::{
     task::Waker,
 };
 
-use crate::memory::{Budget, Overrun, TaskMemory};
+use crate::{
+    budget::{Budget, Overrun},
+    memory::TaskMemory,
+};
 
 /// Which running task is evicted first while a tenant is over its limit.
 ///
@@ -28,7 +31,7 @@ pub enum EvictionPolicy {
 }
 
 #[derive(Debug)]
-struct Task {
+pub(crate) struct Task {
     memory: Arc<TaskMemory>,
     protected: bool,
     chosen: AtomicBool,
@@ -36,7 +39,7 @@ struct Task {
 }
 
 impl Task {
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         // Waking can poll the task right away, which needs the lock.
         let waker = self.waker.lock().unwrap().clone();
         waker.wake();
@@ -57,7 +60,7 @@ impl Tasks {
         self.policy = policy;
     }
 
-    fn choose_victim(&mut self) -> Option<Arc<Task>> {
+    pub(crate) fn choose_victim(&mut self) -> Option<Arc<Task>> {
         if self.victim.is_some() {
             return None;
         }
@@ -71,23 +74,6 @@ impl Tasks {
         task.chosen.store(true, Relaxed);
         self.victim = Some(id);
         Some(Arc::clone(task))
-    }
-}
-
-/// Evicts a task if the tenant is over its limit and no other eviction is under way.
-fn evict_if_needed(budget: &Budget) {
-    if budget.overrun().is_none() {
-        return;
-    }
-    let victim = {
-        let mut tasks = budget.tasks();
-        if budget.overrun().is_none() {
-            return;
-        }
-        tasks.choose_victim()
-    };
-    if let Some(task) = victim {
-        task.wake();
     }
 }
 
@@ -126,10 +112,6 @@ impl RunningTask {
         }
     }
 
-    pub(crate) fn evict_if_needed(&self) {
-        evict_if_needed(self.memory().budget());
-    }
-
     pub(crate) fn pending_eviction(&self) -> Option<Overrun> {
         if !self.task.chosen.load(Relaxed) {
             return None;
@@ -155,7 +137,7 @@ impl Drop for RunningTask {
             tasks.victim.take_if(|victim| *victim == self.id).is_some()
         };
         if was_victim {
-            evict_if_needed(budget);
+            budget.evict_if_needed();
         }
     }
 }

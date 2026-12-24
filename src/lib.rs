@@ -1,8 +1,9 @@
-//! Memory limits for groups of async tasks.
+//! Per-tenant memory limits for async Rust, on Tokio or any other runtime.
 //!
 //! Limits are soft: a task can only be stopped between polls.
 
 mod alloc;
+mod budget;
 mod eviction;
 mod future;
 mod memory;

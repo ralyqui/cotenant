@@ -2,11 +2,7 @@ use std::{sync::Arc, task::Waker};
 
 #[cfg(feature = "tokio")]
 use crate::LimitExceeded;
-use crate::{
-    EvictionPolicy, TenantFuture,
-    eviction::RunningTask,
-    memory::{Budget, Overrun},
-};
+use crate::{EvictionPolicy, TenantFuture, budget::Budget, eviction::RunningTask};
 
 /// A group of tasks that share one memory limit.
 #[derive(Clone, Debug)]
@@ -70,8 +66,8 @@ impl Tenant {
         self.budget.mem_limit()
     }
 
-    pub(crate) fn overrun(&self) -> Option<Overrun> {
-        self.budget.overrun()
+    pub(crate) fn budget(&self) -> &Budget {
+        &self.budget
     }
 
     pub(crate) fn start_task(&self, waker: &Waker) -> RunningTask {

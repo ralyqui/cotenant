@@ -5,11 +5,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use crate::{
-    Tenant,
-    eviction::RunningTask,
-    memory::{Overrun, Scope},
-};
+use crate::{Tenant, budget::Overrun, eviction::RunningTask, memory::Scope};
 
 #[derive(Debug)]
 #[must_use = "futures do nothing unless polled"]
@@ -48,39 +44,45 @@ impl<F: Future> Future for TenantFuture<F> {
             task.set_waker(cx.waker());
             task
         } else {
-            if let Some(Overrun { used, limit }) = tenant.overrun() {
+            if let Some(Overrun { used, limit }) = tenant.budget().overrun() {
                 slot.set(None);
                 return Poll::Ready(Err(LimitExceeded::Refused { used, limit }));
             }
             running.insert(tenant.start_task(cx.waker()))
         };
+        let future = slot
+            .as_mut()
+            .as_pin_mut()
+            .expect("future polled after it finished");
 
-        // It may have been chosen while idle.
-        let mut eviction = task.pending_eviction();
-        if eviction.is_none() {
-            let future = slot
-                .as_mut()
-                .as_pin_mut()
-                .expect("future polled after it finished");
-            let poll = {
-                let _scope = Scope::enter(task.memory());
-                future.poll(cx)
-            };
-            if let Poll::Ready(output) = poll {
-                slot.set(None);
-                *running = None;
-                return Poll::Ready(Ok(output));
-            }
-            task.evict_if_needed();
-            eviction = task.pending_eviction();
+        let poll = poll_running(task, future, cx);
+        if poll.is_ready() {
+            slot.set(None);
+            *running = None;
         }
+        poll
+    }
+}
 
-        let Some(Overrun { used, limit }) = eviction else {
-            return Poll::Pending;
-        };
-        slot.set(None);
-        *running = None;
-        Poll::Ready(Err(LimitExceeded::Evicted { used, limit }))
+fn poll_running<F: Future>(
+    task: &RunningTask,
+    future: Pin<&mut F>,
+    cx: &mut Context<'_>,
+) -> Poll<Result<F::Output, LimitExceeded>> {
+    if let Some(Overrun { used, limit }) = task.pending_eviction() {
+        return Poll::Ready(Err(LimitExceeded::Evicted { used, limit }));
+    }
+    let poll = {
+        let _scope = Scope::enter(task.memory());
+        future.poll(cx)
+    };
+    if let Poll::Ready(output) = poll {
+        return Poll::Ready(Ok(output));
+    }
+    task.memory().budget().evict_if_needed();
+    match task.pending_eviction() {
+        Some(Overrun { used, limit }) => Poll::Ready(Err(LimitExceeded::Evicted { used, limit })),
+        None => Poll::Pending,
     }
 }
 
