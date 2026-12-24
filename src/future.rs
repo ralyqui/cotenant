@@ -44,11 +44,13 @@ impl<F: Future> Future for TenantFuture<F> {
             task.set_waker(cx.waker());
             task
         } else {
-            if let Some(Overrun { used, limit }) = tenant.budget().overrun() {
-                slot.set(None);
-                return Poll::Ready(Err(LimitExceeded::Refused { used, limit }));
+            match tenant.start_task(cx.waker()) {
+                Ok(task) => running.insert(task),
+                Err(error) => {
+                    slot.set(None);
+                    return Poll::Ready(Err(error));
+                }
             }
-            running.insert(tenant.start_task(cx.waker()))
         };
         let future = slot
             .as_mut()
@@ -93,18 +95,27 @@ pub enum LimitExceeded {
     /// The task was dropped while running.
     #[non_exhaustive]
     Evicted { used: usize, limit: usize },
-    /// The task never ran.
+    /// The task never ran, because too much memory was in use.
     #[non_exhaustive]
     Refused { used: usize, limit: usize },
+    /// The task never ran, because too many others were running.
+    #[non_exhaustive]
+    TooManyTasks { limit: usize },
 }
 
 impl fmt::Display for LimitExceeded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (action, used, limit) = match self {
-            Self::Evicted { used, limit } => ("evicted", used, limit),
-            Self::Refused { used, limit } => ("refused", used, limit),
-        };
-        write!(f, "{action}: tenant used {used} of {limit} bytes")
+        match self {
+            Self::Evicted { used, limit } => {
+                write!(f, "evicted: tenant used {used} of {limit} bytes")
+            }
+            Self::Refused { used, limit } => {
+                write!(f, "refused: tenant used {used} of {limit} bytes")
+            }
+            Self::TooManyTasks { limit } => {
+                write!(f, "refused: tenant already runs {limit} tasks")
+            }
+        }
     }
 }
 

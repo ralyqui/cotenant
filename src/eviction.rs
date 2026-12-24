@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::{
+    LimitExceeded,
     budget::{Budget, Overrun},
     memory::TaskMemory,
 };
@@ -49,6 +50,7 @@ impl Task {
 #[derive(Debug, Default)]
 pub(crate) struct Tasks {
     policy: EvictionPolicy,
+    limit: Option<usize>,
     /// Ordered by when they started.
     running: BTreeMap<u64, Arc<Task>>,
     next_id: u64,
@@ -58,6 +60,10 @@ pub(crate) struct Tasks {
 impl Tasks {
     pub(crate) fn set_policy(&mut self, policy: EvictionPolicy) {
         self.policy = policy;
+    }
+
+    pub(crate) fn set_limit(&mut self, limit: usize) {
+        self.limit = Some(limit);
     }
 
     pub(crate) fn choose_victim(&mut self) -> Option<Arc<Task>> {
@@ -84,7 +90,14 @@ pub(crate) struct RunningTask {
 }
 
 impl RunningTask {
-    pub(crate) fn start(budget: &Arc<Budget>, protected: bool, waker: &Waker) -> Self {
+    pub(crate) fn start(
+        budget: &Arc<Budget>,
+        protected: bool,
+        waker: &Waker,
+    ) -> Result<Self, LimitExceeded> {
+        if let Some(Overrun { used, limit }) = budget.overrun() {
+            return Err(LimitExceeded::Refused { used, limit });
+        }
         let task = Arc::new(Task {
             memory: Arc::new(TaskMemory::new(Arc::clone(budget))),
             protected,
@@ -92,10 +105,15 @@ impl RunningTask {
             waker: Mutex::new(waker.clone()),
         });
         let mut tasks = budget.tasks();
+        if let Some(limit) = tasks.limit
+            && tasks.running.len() >= limit
+        {
+            return Err(LimitExceeded::TooManyTasks { limit });
+        }
         let id = tasks.next_id;
         tasks.next_id += 1;
         tasks.running.insert(id, Arc::clone(&task));
-        Self { id, task }
+        Ok(Self { id, task })
     }
 
     pub(crate) fn memory(&self) -> &Arc<TaskMemory> {

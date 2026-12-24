@@ -69,6 +69,14 @@ Tasks that must not be evicted can be protected:
 tenant.protected().spawn(work());
 ```
 
+### Task limit
+
+A tenant can also limit how many tasks it runs at once. New ones are refused until another ends:
+
+```rust
+let tenant = Tenant::with_memory_limit(50 * MB).with_task_limit(100);
+```
+
 ### Other runtimes
 
 `Tenant::run` returns a regular future and needs no features, so you can hand it to any runtime:

@@ -1,8 +1,6 @@
 use std::{sync::Arc, task::Waker};
 
-#[cfg(feature = "tokio")]
-use crate::LimitExceeded;
-use crate::{EvictionPolicy, TenantFuture, budget::Budget, eviction::RunningTask};
+use crate::{EvictionPolicy, LimitExceeded, TenantFuture, budget::Budget, eviction::RunningTask};
 
 /// A group of tasks that share one memory limit.
 #[derive(Clone, Debug)]
@@ -29,6 +27,13 @@ impl Tenant {
     #[must_use]
     pub fn with_eviction_policy(self, policy: EvictionPolicy) -> Self {
         self.budget.tasks().set_policy(policy);
+        self
+    }
+
+    /// Refuses new tasks while this many are running, in the whole tenant.
+    #[must_use]
+    pub fn with_task_limit(self, tasks: usize) -> Self {
+        self.budget.tasks().set_limit(tasks);
         self
     }
 
@@ -66,11 +71,7 @@ impl Tenant {
         self.budget.mem_limit()
     }
 
-    pub(crate) fn budget(&self) -> &Budget {
-        &self.budget
-    }
-
-    pub(crate) fn start_task(&self, waker: &Waker) -> RunningTask {
+    pub(crate) fn start_task(&self, waker: &Waker) -> Result<RunningTask, LimitExceeded> {
         RunningTask::start(&self.budget, self.protected, waker)
     }
 }

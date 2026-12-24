@@ -1,5 +1,6 @@
 use std::{
     alloc::System,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
     task::{Context, Waker},
     time::Duration,
 };
@@ -82,6 +83,52 @@ async fn full_tenant_refuses_new_tasks_until_memory_is_freed() {
         drop(data);
         assert!(tenant.run(async {}).await.is_ok());
     }
+}
+
+#[tokio::test]
+async fn task_limit_refuses_new_tasks_until_one_ends() {
+    let tenant = Tenant::with_memory_limit(MB).with_task_limit(2);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut first = Box::pin(tenant.run(hold(0)));
+    let mut second = Box::pin(tenant.protected().run(hold(0)));
+    assert!(first.as_mut().poll(&mut cx).is_pending());
+    assert!(second.as_mut().poll(&mut cx).is_pending());
+
+    for tenant in [&tenant, &tenant.protected()] {
+        let result = tenant.run(async {}).await;
+        assert!(matches!(
+            result,
+            Err(LimitExceeded::TooManyTasks { limit: 2, .. })
+        ));
+    }
+
+    drop(first);
+    assert!(tenant.run(async {}).await.is_ok());
+    assert!(tenant.run(async {}).await.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn task_limit_holds_when_many_tasks_start_at_once() {
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    let tenant = Tenant::with_memory_limit(MB).with_task_limit(3);
+    let tasks: Vec<_> = (0..200)
+        .map(|_| {
+            tokio::spawn(tenant.run(async {
+                let running = RUNNING.fetch_add(1, Relaxed) + 1;
+                tokio::task::yield_now().await;
+                RUNNING.fetch_sub(1, Relaxed);
+                running
+            }))
+        })
+        .collect();
+    let mut finished = 0;
+    for task in tasks {
+        if let Ok(running) = task.await.unwrap() {
+            assert!(running <= 3);
+            finished += 1;
+        }
+    }
+    assert!(finished >= 3);
 }
 
 async fn hold(bytes: usize) {
