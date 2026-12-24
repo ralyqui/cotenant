@@ -12,9 +12,8 @@ Put the tasks of one customer, request or plugin into a tenant, and give that te
 
 ## Usage
 
-```toml
-[dependencies]
-cotenant = { version = "0.1", features = ["tokio"] }
+```sh
+cargo add cotenant --features tokio
 ```
 
 ```rust
