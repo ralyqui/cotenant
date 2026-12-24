@@ -195,7 +195,21 @@ pub(crate) fn pending_eviction(task: &Arc<TaskMemory>) -> Option<LimitExceeded> 
 
 /// Returns an error if the current task was evicted.
 ///
-/// Always succeeds on other threads, unless [`bind_to_task`](crate::bind_to_task) was used.
+/// Always succeeds on other threads, unless [`bind_to_task`](crate::bind_to_task) was used:
+///
+/// ```no_run
+/// # fn resize(image: Vec<u8>) {}
+/// # async fn example(images: Vec<Vec<u8>>) {
+/// let work = cotenant::bind_to_task(move || {
+///     for image in images {
+///         cotenant::check_evicted()?;
+///         resize(image);
+///     }
+///     Ok::<_, cotenant::LimitExceeded>(())
+/// });
+/// tokio::task::spawn_blocking(work).await;
+/// # }
+/// ```
 pub fn check_evicted() -> Result<(), LimitExceeded> {
     let Some(task) = TaskMemory::current() else {
         return Ok(());

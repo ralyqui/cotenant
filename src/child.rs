@@ -34,7 +34,16 @@ impl Drop for Child {
 
 /// Counts a future's memory towards the current task.
 ///
-/// Evicting the task only stops the future if the task owns it, for example in a `JoinSet`.
+/// Evicting the task only stops the future if the task owns it, for example in a `JoinSet`:
+///
+/// ```no_run
+/// # async fn download() {}
+/// # async fn example() {
+/// let mut downloads = tokio::task::JoinSet::new();
+/// downloads.spawn(cotenant::in_current_task(download()));
+/// downloads.join_all().await;
+/// # }
+/// ```
 pub fn in_current_task<F: Future>(future: F) -> impl Future<Output = F::Output> {
     InCurrentTask {
         future,

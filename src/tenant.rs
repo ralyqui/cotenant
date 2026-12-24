@@ -61,7 +61,17 @@ impl Tenant {
 
     /// Waits until the tenant has room for another task.
     ///
-    /// Whoever waits longest goes first.
+    /// Whoever waits longest goes first. There is no time limit, so add one if you need it:
+    ///
+    /// ```no_run
+    /// # use std::time::Duration;
+    /// # async fn example(tenant: cotenant::Tenant) {
+    /// match tokio::time::timeout(Duration::from_secs(5), tenant.ready()).await {
+    ///     Ok(slot) => println!("{:?}", slot.run(async { "done" }).await),
+    ///     Err(_) => println!("still no room"),
+    /// }
+    /// # }
+    /// ```
     pub async fn ready(&self) -> Slot {
         Ready::new(self.clone()).await
     }

@@ -51,34 +51,14 @@ More in [`examples`](https://github.com/ralyqui/cotenant/tree/main/examples):
 cargo run --example memory --features tokio
 ```
 
-### Eviction policy
-
-Choose which task is evicted first while a tenant is over its limit. New tasks are refused under every policy.
-
-| Policy | Evicted first |
-|---|---|
-| `Largest` (default) | The task using the most memory |
-| `Newest` | The task that started last |
-| `Oldest` | The task that started first |
-| `NoEviction` | None, so running tasks can go further over the limit |
+### Options
 
 ```rust
-let tenant = Tenant::with_memory_limit(50 * MB)
-    .with_eviction_policy(EvictionPolicy::Newest);
-```
+let tenant = Tenant::with_memory_limit(100 * MB)
+    .with_task_limit(16) // refuses more than 16 tasks at once
+    .with_eviction_policy(EvictionPolicy::Newest); // instead of the largest task
 
-Tasks that must not be evicted can be protected:
-
-```rust
-tenant.protected().spawn(work());
-```
-
-### Task limit
-
-A tenant can also limit how many tasks it runs at once. New ones are refused until another ends:
-
-```rust
-let tenant = Tenant::with_memory_limit(50 * MB).with_task_limit(100);
+tenant.protected().spawn(work()); // never evicted
 ```
 
 ### Backpressure
@@ -86,71 +66,34 @@ let tenant = Tenant::with_memory_limit(50 * MB).with_task_limit(100);
 New tasks can also wait for room instead of being refused:
 
 ```rust
-let tenant = Tenant::with_memory_limit(100 * MB).with_task_limit(16);
-
 while let Some(batch) = batches.next().await {
     let slot = tenant.ready().await;
     slot.spawn(process(batch));
 }
 ```
 
-`ready` waits while the tenant is at its task limit or uses more than 80% of its memory. You can change the 80% with `with_soft_limit`.
-
-Set a task limit too. Without one, too many tasks can start before their memory shows up.
+`ready` waits while the tenant is at its task limit or uses more than 80% of its memory. Set a task limit too, or too many tasks can start before their memory shows up.
 
 ### Child tasks
 
-Tasks spawned with plain `tokio::spawn` aren't counted. Use `cotenant::spawn` to count them towards the task that spawns them:
+Tasks spawned with plain `tokio::spawn` aren't counted. Inside a tenant's task, use these instead:
 
-```rust
-tenant.spawn(async {
-    cotenant::spawn(download()).await
-});
-```
+| To start | Use |
+|---|---|
+| A Tokio task | `cotenant::spawn(future)` |
+| A task in a `JoinSet` or on another runtime | `in_current_task(future)` |
+| Work on another thread | `bind_to_task(closure)` |
 
-To also stop them when that task is evicted, put them in a `JoinSet`:
+Blocking work and long loops can call `check_evicted` to stop when their task is evicted.
 
-```rust
-let mut downloads = JoinSet::new();
-downloads.spawn(cotenant::in_current_task(download()));
-```
+### Other runtimes and allocators
 
-For work on other threads, bind the closure to the task. Call `check_evicted` now and then, so that it stops when its task is evicted:
-
-```rust
-tokio::task::spawn_blocking(cotenant::bind_to_task(move || {
-    for image in images {
-        cotenant::check_evicted()?;
-        resize(image);
-    }
-    Ok(())
-}));
-```
-
-`check_evicted` also works in long loops inside a task.
-
-### Other runtimes
-
-`Tenant::run` returns a regular future and needs no features, so you can hand it to any runtime:
-
-```rust
-smol::spawn(tenant.run(work()));
-```
-
-### Other allocators
-
-`TenantAlloc` only does the counting. The allocator inside it does the actual work, and it can be any global allocator:
-
-```rust
-#[global_allocator]
-static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
-```
+`tenant.run(future)` returns a regular future that works on any runtime, without the `tokio` feature. `TenantAlloc` can wrap any global allocator, for example `TenantAlloc::new(MiMalloc)`.
 
 ## Limitations
 
 - **Limits are soft.** Tasks can only be stopped between polls, or when they call `check_evicted`.
 - **Only Rust allocations count**, not C libraries or `mmap`.
-- **Every allocation takes at least 8 extra bytes**, even outside a tenant.
 
 ## License
 

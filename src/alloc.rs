@@ -12,7 +12,8 @@ type Tag = Option<Arc<TaskMemory>>;
 
 /// Counts memory per tenant, on top of another allocator.
 ///
-/// Must be the `#[global_allocator]` for memory limits to work.
+/// Must be the `#[global_allocator]` for memory limits to work. Every allocation takes at least 8
+/// extra bytes, even outside a tenant.
 #[derive(Debug)]
 pub struct TenantAlloc<A> {
     inner: A,
