@@ -29,7 +29,7 @@ async fn main() {
 
     match tenant.spawn(work()).await.unwrap() {
         Ok(output) => println!("finished: {output}"),
-        Err(over_limit) => println!("{over_limit}"),
+        Err(error) => println!("{error}"),
     }
 }
 

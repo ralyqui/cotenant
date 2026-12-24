@@ -8,5 +8,5 @@ mod memory;
 mod tenant;
 
 pub use alloc::TenantAlloc;
-pub use future::{OverLimit, TenantFuture};
+pub use future::{LimitExceeded, TenantFuture};
 pub use tenant::{EvictionPolicy, Tenant};

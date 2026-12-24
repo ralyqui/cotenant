@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 #[cfg(feature = "tokio")]
-use crate::OverLimit;
+use crate::LimitExceeded;
 use crate::{
     TenantFuture,
     memory::{Budget, Eviction, TaskMemory},
@@ -50,7 +50,7 @@ impl Tenant {
 
     #[cfg(feature = "tokio")]
     #[track_caller]
-    pub fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<Result<F::Output, OverLimit>>
+    pub fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<Result<F::Output, LimitExceeded>>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,

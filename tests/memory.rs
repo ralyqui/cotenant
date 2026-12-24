@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use cotenant::{EvictionPolicy, OverLimit, Tenant, TenantAlloc};
+use cotenant::{EvictionPolicy, LimitExceeded, Tenant, TenantAlloc};
 use tokio::time::{sleep, timeout};
 
 #[global_allocator]
@@ -41,7 +41,7 @@ async fn leaking_tenant_is_evicted_while_another_finishes() {
         .await
         .expect("the leaking task should be evicted")
         .unwrap();
-    assert!(matches!(result, Err(OverLimit::Evicted { used, limit, .. }) if used > limit));
+    assert!(matches!(result, Err(LimitExceeded::Evicted { used, limit, .. }) if used > limit));
     assert!(leaky.memory_used() <= RUNTIME_SLACK);
 
     assert_eq!(working.await.unwrap(), Ok(MB));
@@ -77,7 +77,7 @@ async fn full_tenant_refuses_new_tasks_until_memory_is_freed() {
 
         let mut ran = false;
         let result = tenant.run(async { ran = true }).await;
-        assert!(matches!(result, Err(OverLimit::Refused { .. })));
+        assert!(matches!(result, Err(LimitExceeded::Refused { .. })));
         assert!(!ran);
 
         drop(data);
@@ -118,7 +118,7 @@ async fn protected_task_outlives_others_of_its_tenant() {
     let (normal, protected) = timeout(Duration::from_secs(10), both)
         .await
         .expect("the normal task should be evicted");
-    assert!(matches!(normal, Err(OverLimit::Evicted { .. })));
+    assert!(matches!(normal, Err(LimitExceeded::Evicted { .. })));
     assert_eq!(protected, Ok(2 * MB));
 }
 

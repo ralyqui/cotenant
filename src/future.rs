@@ -33,7 +33,7 @@ impl<F> TenantFuture<F> {
 }
 
 impl<F: Future> Future for TenantFuture<F> {
-    type Output = Result<F::Output, OverLimit>;
+    type Output = Result<F::Output, LimitExceeded>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // SAFETY: `future` is only polled or dropped in place, never moved.
@@ -48,7 +48,7 @@ impl<F: Future> Future for TenantFuture<F> {
         };
         if !*started && let Some((used, limit)) = over_limit(tenant) {
             slot.set(None);
-            return Poll::Ready(Err(OverLimit::Refused { used, limit }));
+            return Poll::Ready(Err(LimitExceeded::Refused { used, limit }));
         }
         *started = true;
 
@@ -82,7 +82,7 @@ impl<F: Future> Future for TenantFuture<F> {
         };
         slot.set(None);
         memory.report();
-        Poll::Ready(Err(OverLimit::Evicted { used, limit }))
+        Poll::Ready(Err(LimitExceeded::Evicted { used, limit }))
     }
 }
 
@@ -95,7 +95,7 @@ fn over_limit(tenant: &Tenant) -> Option<(usize, usize)> {
 /// Why a task was stopped. `used` counts the whole tenant, not only this task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum OverLimit {
+pub enum LimitExceeded {
     /// The task was dropped while running.
     #[non_exhaustive]
     Evicted { used: usize, limit: usize },
@@ -104,7 +104,7 @@ pub enum OverLimit {
     Refused { used: usize, limit: usize },
 }
 
-impl fmt::Display for OverLimit {
+impl fmt::Display for LimitExceeded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (action, used, limit) = match self {
             Self::Evicted { used, limit } => ("evicted", used, limit),
@@ -114,4 +114,4 @@ impl fmt::Display for OverLimit {
     }
 }
 
-impl Error for OverLimit {}
+impl Error for LimitExceeded {}
