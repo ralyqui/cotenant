@@ -13,7 +13,7 @@ pub struct TenantFuture<F> {
     tenant: Tenant,
     // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
-    // Set once the task starts. Comes after `future` so that its memory is freed first.
+    // Comes after `future` so that its memory is freed first.
     running: Option<RunningTask>,
 }
 
@@ -88,17 +88,14 @@ fn poll_running<F: Future>(
     }
 }
 
-/// Why a task was stopped. `used` counts the whole tenant, not only this task.
+/// `used` counts the whole tenant, not only this task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LimitExceeded {
-    /// The task was dropped while running.
     #[non_exhaustive]
     Evicted { used: usize, limit: usize },
-    /// The task never ran, because too much memory was in use.
     #[non_exhaustive]
     Refused { used: usize, limit: usize },
-    /// The task never ran, because too many others were running.
     #[non_exhaustive]
     TooManyTasks { limit: usize },
 }

@@ -30,14 +30,14 @@ impl Tenant {
         self
     }
 
-    /// Refuses new tasks while this many are running, in the whole tenant.
+    /// Further tasks are refused, not queued.
     #[must_use]
     pub fn with_task_limit(self, tasks: usize) -> Self {
         self.budget.tasks().set_limit(tasks);
         self
     }
 
-    /// Returns a handle to the same tenant whose tasks are never evicted, only refused.
+    /// Tasks started through this handle are never evicted, but can still be refused.
     #[must_use]
     pub fn protected(&self) -> Self {
         Self {
@@ -60,9 +60,7 @@ impl Tenant {
         tokio::spawn(self.run(future))
     }
 
-    /// Can be up to 64 KB per task behind, because tasks report small changes in batches.
-    ///
-    /// Includes what the runtime allocates while polling, so it may not return to zero.
+    /// Can be up to 64 KB per task behind, and includes what the runtime allocates while polling.
     pub fn memory_used(&self) -> usize {
         self.budget.mem_used()
     }

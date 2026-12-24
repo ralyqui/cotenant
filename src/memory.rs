@@ -8,8 +8,7 @@ use std::{
 
 use crate::budget::Budget;
 
-/// How far a task's count may drift from what its tenant knows. Telling the tenant about every
-/// allocation is slow when many threads share it.
+/// Telling the tenant about every allocation is slow when many threads share it.
 const REPORT_STEP: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -17,6 +16,7 @@ pub(crate) struct TaskMemory {
     budget: Arc<Budget>,
     mem_used: AtomicUsize,
     reported: AtomicUsize,
+    children: AtomicUsize,
 }
 
 thread_local! {
@@ -29,6 +29,7 @@ impl TaskMemory {
             budget,
             mem_used: AtomicUsize::new(0),
             reported: AtomicUsize::new(0),
+            children: AtomicUsize::new(0),
         }
     }
 
@@ -38,6 +39,18 @@ impl TaskMemory {
 
     pub(crate) fn mem_used(&self) -> usize {
         self.mem_used.load(Relaxed)
+    }
+
+    pub(crate) fn has_children(&self) -> bool {
+        self.children.load(Relaxed) > 0
+    }
+
+    pub(crate) fn add_child(&self) {
+        self.children.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn remove_child(&self) -> bool {
+        self.children.fetch_sub(1, Relaxed) == 1
     }
 
     #[inline]

@@ -46,7 +46,6 @@ async fn order(Json(items): Json<Vec<Item>>) -> Json<Receipt> {
     Json(Receipt { items, total })
 }
 
-/// Grows to 1 GB, one page at a time.
 async fn export() {
     let mut pages = Vec::new();
     for _ in 0..1024 {

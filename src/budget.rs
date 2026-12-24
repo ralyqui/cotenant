@@ -51,6 +51,10 @@ impl Budget {
         (used > limit).then_some(Overrun { used, limit })
     }
 
+    pub(crate) fn must_evict(&self, tasks: &Tasks) -> bool {
+        self.mem_used().saturating_sub(tasks.stopping_memory()) > self.mem_limit
+    }
+
     pub(crate) fn tasks(&self) -> MutexGuard<'_, Tasks> {
         self.tasks.lock().unwrap()
     }
@@ -61,7 +65,7 @@ impl Budget {
         }
         let victim = {
             let mut tasks = self.tasks();
-            if self.overrun().is_none() {
+            if !self.must_evict(&tasks) {
                 return;
             }
             tasks.choose_victim()

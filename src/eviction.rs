@@ -14,20 +14,15 @@ use crate::{
     memory::TaskMemory,
 };
 
-/// Which running task is evicted first while a tenant is over its limit.
-///
 /// New tasks are refused with every policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EvictionPolicy {
-    /// The task using the most memory.
     #[default]
     Largest,
-    /// The task that started last.
     Newest,
-    /// The task that started first.
     Oldest,
-    /// Running tasks are never evicted, and can go further over the limit.
+    /// Running tasks can go further over the limit.
     NoEviction,
 }
 
@@ -51,10 +46,10 @@ impl Task {
 pub(crate) struct Tasks {
     policy: EvictionPolicy,
     limit: Option<usize>,
-    /// Ordered by when they started.
     running: BTreeMap<u64, Arc<Task>>,
     next_id: u64,
     victim: Option<u64>,
+    stopping: Vec<Arc<TaskMemory>>,
 }
 
 impl Tasks {
@@ -64,6 +59,29 @@ impl Tasks {
 
     pub(crate) fn set_limit(&mut self, limit: usize) {
         self.limit = Some(limit);
+    }
+
+    fn remove(&mut self, id: u64) -> bool {
+        let task = self.running.remove(&id);
+        if self.victim != Some(id) {
+            return false;
+        }
+
+        self.victim = None;
+        if let Some(task) = task
+            && task.memory.has_children()
+        {
+            self.stopping.push(Arc::clone(&task.memory));
+        }
+        true
+    }
+
+    pub(crate) fn stopping_memory(&self) -> usize {
+        self.stopping.iter().map(|memory| memory.mem_used()).sum()
+    }
+
+    pub(crate) fn remove_stopping(&mut self, ended: &Arc<TaskMemory>) {
+        self.stopping.retain(|memory| !Arc::ptr_eq(memory, ended));
     }
 
     pub(crate) fn choose_victim(&mut self) -> Option<Arc<Task>> {
@@ -134,14 +152,17 @@ impl RunningTask {
         if !self.task.chosen.load(Relaxed) {
             return None;
         }
+
         let budget = self.memory().budget();
         let mut tasks = budget.tasks();
         let overrun = budget.overrun();
-        if overrun.is_none() {
-            self.task.chosen.store(false, Relaxed);
-            tasks.victim = None;
+        if overrun.is_some() && budget.must_evict(&tasks) {
+            return overrun;
         }
-        overrun
+
+        self.task.chosen.store(false, Relaxed);
+        tasks.victim = None;
+        None
     }
 }
 
@@ -149,11 +170,7 @@ impl Drop for RunningTask {
     fn drop(&mut self) {
         self.memory().report();
         let budget = self.memory().budget();
-        let was_victim = {
-            let mut tasks = budget.tasks();
-            tasks.running.remove(&self.id);
-            tasks.victim.take_if(|victim| *victim == self.id).is_some()
-        };
+        let was_victim = budget.tasks().remove(self.id);
         if was_victim {
             budget.evict_if_needed();
         }

@@ -137,8 +137,7 @@ async fn hold(bytes: usize) {
     std::future::pending().await
 }
 
-/// Lets every other task run until it waits.
-async fn settle() {
+async fn let_other_tasks_run() {
     for _ in 0..10 {
         tokio::task::yield_now().await;
     }
@@ -156,10 +155,10 @@ async fn policy_chooses_which_idle_task_is_evicted() {
         let mut idle = Vec::new();
         for size in [200, 400, 100] {
             idle.push(tokio::spawn(tenant.run(hold(size * KB))));
-            settle().await;
+            let_other_tasks_run().await;
         }
         let growing = tokio::spawn(tenant.protected().run(hold(350 * KB)));
-        settle().await;
+        let_other_tasks_run().await;
 
         let finished: Vec<_> = (0..3).filter(|&i| idle[i].is_finished()).collect();
         assert_eq!(finished, Vec::from_iter(evicted), "{policy:?}");
@@ -179,10 +178,10 @@ async fn evicts_until_the_tenant_is_under_its_limit() {
     let mut idle = Vec::new();
     for _ in 0..4 {
         idle.push(tokio::spawn(tenant.run(hold(200 * KB))));
-        settle().await;
+        let_other_tasks_run().await;
     }
     let growing = tokio::spawn(tenant.run(hold(700 * KB)));
-    settle().await;
+    let_other_tasks_run().await;
 
     let finished: Vec<_> = idle.iter().map(|task| task.is_finished()).collect();
     assert_eq!(finished, [true, true, true, false]);

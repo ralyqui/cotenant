@@ -77,6 +77,29 @@ A tenant can also limit how many tasks it runs at once. New ones are refused unt
 let tenant = Tenant::with_memory_limit(50 * MB).with_task_limit(100);
 ```
 
+### Child tasks
+
+Tasks spawned with plain `tokio::spawn` aren't counted. Use `cotenant::spawn` to count them towards the task that spawns them:
+
+```rust
+tenant.spawn(async {
+    cotenant::spawn(download()).await
+});
+```
+
+To also stop them when that task is evicted, put them in a `JoinSet`:
+
+```rust
+let mut downloads = JoinSet::new();
+downloads.spawn(cotenant::in_current_task(download()));
+```
+
+For work on other threads, wrap the closure:
+
+```rust
+tokio::task::spawn_blocking(cotenant::wrap(|| resize(image)));
+```
+
 ### Other runtimes
 
 `Tenant::run` returns a regular future and needs no features, so you can hand it to any runtime:
@@ -103,7 +126,7 @@ static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 ## Limitations
 
 - **Limits are soft.** A task can only be stopped between polls, so it can go over the limit within one.
-- **Child tasks don't inherit the tenant.** Spawn them through the tenant as well.
+- **Child tasks are only counted if you [ask for it](#child-tasks).**
 - **Only Rust allocations count**, not memory from C libraries or `mmap`.
 - **Every allocation in the program takes at least 8 extra bytes**, even outside a tenant.
 

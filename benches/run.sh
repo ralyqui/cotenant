@@ -1,5 +1,4 @@
 #!/bin/sh
-# Needs Docker.
 set -e
 cd "$(dirname "$0")/.."
 
