@@ -63,13 +63,14 @@ impl Budget {
         if self.overrun().is_none() {
             return;
         }
-        let victim = {
-            let mut tasks = self.tasks();
-            if !self.must_evict(&tasks) {
-                return;
-            }
-            tasks.choose_victim()
-        };
+
+        let mut tasks = self.tasks();
+        if !self.must_evict(&tasks) {
+            return;
+        }
+        let victim = tasks.choose_victim();
+        drop(tasks);
+
         if let Some(task) = victim {
             task.wake();
         }

@@ -88,6 +88,7 @@ impl Tasks {
         if self.victim.is_some() {
             return None;
         }
+
         let mut tasks = self.running.iter().filter(|(_, task)| !task.protected);
         let (&id, task) = match self.policy {
             EvictionPolicy::Largest => tasks.max_by_key(|(_, task)| task.memory.mem_used()),
@@ -95,6 +96,7 @@ impl Tasks {
             EvictionPolicy::Oldest => tasks.next(),
             EvictionPolicy::NoEviction => None,
         }?;
+
         task.chosen.store(true, Relaxed);
         self.victim = Some(id);
         Some(Arc::clone(task))
@@ -116,18 +118,21 @@ impl RunningTask {
         if let Some(Overrun { used, limit }) = budget.overrun() {
             return Err(LimitExceeded::Refused { used, limit });
         }
+
         let task = Arc::new(Task {
             memory: Arc::new(TaskMemory::new(Arc::clone(budget))),
             protected,
             chosen: AtomicBool::new(false),
             waker: Mutex::new(waker.clone()),
         });
+
         let mut tasks = budget.tasks();
         if let Some(limit) = tasks.limit
             && tasks.running.len() >= limit
         {
             return Err(LimitExceeded::TooManyTasks { limit });
         }
+
         let id = tasks.next_id;
         tasks.next_id += 1;
         tasks.running.insert(id, Arc::clone(&task));
@@ -141,23 +146,26 @@ impl RunningTask {
     /// Must come before `pending_eviction`, or an eviction in between could wake the old waker.
     pub(crate) fn set_waker(&self, waker: &Waker) {
         let mut current = self.task.waker.lock().unwrap();
-        if !current.will_wake(waker) {
-            let old = mem::replace(&mut *current, waker.clone());
-            drop(current);
-            drop(old);
+        if current.will_wake(waker) {
+            return;
         }
+
+        let old = mem::replace(&mut *current, waker.clone());
+        drop(current);
+        drop(old);
     }
 
-    pub(crate) fn pending_eviction(&self) -> Option<Overrun> {
+    pub(crate) fn pending_eviction(&self) -> Option<LimitExceeded> {
         if !self.task.chosen.load(Relaxed) {
             return None;
         }
 
         let budget = self.memory().budget();
         let mut tasks = budget.tasks();
-        let overrun = budget.overrun();
-        if overrun.is_some() && budget.must_evict(&tasks) {
-            return overrun;
+        if let Some(Overrun { used, limit }) = budget.overrun()
+            && budget.must_evict(&tasks)
+        {
+            return Some(LimitExceeded::Evicted { used, limit });
         }
 
         self.task.chosen.store(false, Relaxed);

@@ -10,6 +10,9 @@ use tokio::{net::TcpListener, time::sleep};
 #[cfg(feature = "cotenant")]
 mod limit;
 
+const PAGE_SIZE: usize = 1024 * 1024;
+const EXPORT_PAGES: usize = 1024;
+
 #[derive(Deserialize, Serialize)]
 struct Item {
     name: String,
@@ -48,9 +51,9 @@ async fn order(Json(items): Json<Vec<Item>>) -> Json<Receipt> {
 
 async fn export() {
     let mut pages = Vec::new();
-    for _ in 0..1024 {
+    for _ in 0..EXPORT_PAGES {
         sleep(Duration::from_millis(1)).await;
-        pages.push(vec![1u8; 1024 * 1024]);
+        pages.push(vec![1u8; PAGE_SIZE]);
     }
     black_box(pages);
 }

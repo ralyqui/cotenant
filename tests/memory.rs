@@ -9,6 +9,7 @@ const KB: usize = 1024;
 const MB: usize = 1024 * KB;
 
 const TAG: usize = size_of::<usize>();
+const REPORT_STEP: usize = 64 * KB;
 
 #[tokio::test]
 async fn memory_is_credited_to_its_owner_whoever_frees_it() {
@@ -32,6 +33,7 @@ async fn resizing_keeps_the_original_owner() {
         .run(async { Vec::<u8>::with_capacity(KB) })
         .await
         .unwrap();
+
     let data = other
         .run(async move {
             data.reserve_exact(200 * KB);
@@ -41,6 +43,7 @@ async fn resizing_keeps_the_original_owner() {
         .unwrap();
     assert_eq!(owner.memory_used(), 200 * KB + TAG);
     assert_eq!(other.memory_used(), 0);
+
     drop(data);
     assert_eq!(owner.memory_used(), 0);
 }
@@ -60,8 +63,9 @@ async fn memory_freed_elsewhere_is_credited_while_its_task_waits() {
         }
     };
     assert!(tenant.memory_used() >= 500 * KB);
+
     drop(data);
-    assert!(tenant.memory_used() <= 64 * KB);
+    assert!(tenant.memory_used() <= REPORT_STEP);
     waiting.abort();
 }
 

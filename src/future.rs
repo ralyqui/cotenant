@@ -5,7 +5,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use crate::{Tenant, budget::Overrun, eviction::RunningTask, memory::Scope};
+use crate::{Tenant, eviction::RunningTask, memory::Scope};
 
 #[derive(Debug)]
 #[must_use = "futures do nothing unless polled"]
@@ -40,6 +40,7 @@ impl<F: Future> Future for TenantFuture<F> {
                 &mut this.running,
             )
         };
+
         let task = if let Some(task) = running {
             task.set_waker(cx.waker());
             task
@@ -71,9 +72,10 @@ fn poll_running<F: Future>(
     future: Pin<&mut F>,
     cx: &mut Context<'_>,
 ) -> Poll<Result<F::Output, LimitExceeded>> {
-    if let Some(Overrun { used, limit }) = task.pending_eviction() {
-        return Poll::Ready(Err(LimitExceeded::Evicted { used, limit }));
+    if let Some(evicted) = task.pending_eviction() {
+        return Poll::Ready(Err(evicted));
     }
+
     let poll = {
         let _scope = Scope::enter(task.memory());
         future.poll(cx)
@@ -81,9 +83,10 @@ fn poll_running<F: Future>(
     if let Poll::Ready(output) = poll {
         return Poll::Ready(Ok(output));
     }
+
     task.memory().budget().evict_if_needed();
     match task.pending_eviction() {
-        Some(Overrun { used, limit }) => Poll::Ready(Err(LimitExceeded::Evicted { used, limit })),
+        Some(evicted) => Poll::Ready(Err(evicted)),
         None => Poll::Pending,
     }
 }

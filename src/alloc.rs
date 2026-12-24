@@ -38,12 +38,14 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
         let Some((full, offset)) = with_tag(layout) else {
             process::abort();
         };
+
         // SAFETY: `allocate_with` wrote the tag at `offset`, and the block is not used again.
         let tag = unsafe {
             let tag = tag_slot(block, offset).read();
             self.inner.dealloc(block, full);
             tag
         };
+
         if let Some(task) = tag {
             task.credit(full.size());
         }
@@ -59,6 +61,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
         else {
             return ptr::null_mut();
         };
+
         // SAFETY: `allocate_with` wrote the tag at `offset`, and `new_full` has room for it at
         // `new_offset`.
         unsafe {
@@ -68,6 +71,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
             if block.is_null() {
                 return block;
             }
+
             if let Some(task) = &*tag {
                 task.resize(full.size(), new_full.size());
             }
@@ -91,6 +95,7 @@ fn allocate_with(layout: Layout, allocate: impl FnOnce(Layout) -> *mut u8) -> *m
     if block.is_null() {
         return block;
     }
+
     let tag = TaskMemory::current();
     if let Some(task) = &tag {
         task.charge(full.size());

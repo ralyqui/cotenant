@@ -14,6 +14,8 @@ static ALLOC: TenantAlloc<System> = TenantAlloc::new(System);
 
 const KB: usize = 1024;
 const MB: usize = 1024 * KB;
+const LIMIT: usize = 1000 * KB;
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Tokio's own lists can grow while a task runs, and outlive it.
 const RUNTIME_SLACK: usize = KB;
@@ -22,6 +24,17 @@ async fn leak_forever() {
     let mut leaked = Vec::new();
     loop {
         leaked.push(vec![1u8; 100 * KB]);
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn hold(bytes: usize) {
+    let _data = vec![1u8; bytes];
+    std::future::pending().await
+}
+
+async fn let_other_tasks_run() {
+    for _ in 0..10 {
         tokio::task::yield_now().await;
     }
 }
@@ -38,7 +51,7 @@ async fn leaking_tenant_is_evicted_while_another_finishes() {
         data.len()
     }));
 
-    let result = timeout(Duration::from_secs(10), leaking)
+    let result = timeout(TIMEOUT, leaking)
         .await
         .expect("the leaking task should be evicted")
         .unwrap();
@@ -110,8 +123,10 @@ async fn task_limit_refuses_new_tasks_until_one_ends() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn task_limit_holds_when_many_tasks_start_at_once() {
+    const TASK_LIMIT: usize = 3;
     static RUNNING: AtomicUsize = AtomicUsize::new(0);
-    let tenant = Tenant::with_memory_limit(MB).with_task_limit(3);
+
+    let tenant = Tenant::with_memory_limit(MB).with_task_limit(TASK_LIMIT);
     let tasks: Vec<_> = (0..200)
         .map(|_| {
             tokio::spawn(tenant.run(async {
@@ -122,25 +137,15 @@ async fn task_limit_holds_when_many_tasks_start_at_once() {
             }))
         })
         .collect();
+
     let mut finished = 0;
     for task in tasks {
         if let Ok(running) = task.await.unwrap() {
-            assert!(running <= 3);
+            assert!(running <= TASK_LIMIT);
             finished += 1;
         }
     }
-    assert!(finished >= 3);
-}
-
-async fn hold(bytes: usize) {
-    let _data = vec![1u8; bytes];
-    std::future::pending().await
-}
-
-async fn let_other_tasks_run() {
-    for _ in 0..10 {
-        tokio::task::yield_now().await;
-    }
+    assert!(finished >= TASK_LIMIT);
 }
 
 #[tokio::test]
@@ -151,7 +156,7 @@ async fn policy_chooses_which_idle_task_is_evicted() {
         (EvictionPolicy::Oldest, Some(0)),
         (EvictionPolicy::NoEviction, None),
     ] {
-        let tenant = Tenant::with_memory_limit(1000 * KB).with_eviction_policy(policy);
+        let tenant = Tenant::with_memory_limit(LIMIT).with_eviction_policy(policy);
         let mut idle = Vec::new();
         for size in [200, 400, 100] {
             idle.push(tokio::spawn(tenant.run(hold(size * KB))));
@@ -168,13 +173,15 @@ async fn policy_chooses_which_idle_task_is_evicted() {
             assert!(matches!(result, Err(LimitExceeded::Evicted { .. })));
         }
         growing.abort();
-        idle.iter().for_each(|task| task.abort());
+        for task in idle {
+            task.abort();
+        }
     }
 }
 
 #[tokio::test]
 async fn evicts_until_the_tenant_is_under_its_limit() {
-    let tenant = Tenant::with_memory_limit(1000 * KB).with_eviction_policy(EvictionPolicy::Oldest);
+    let tenant = Tenant::with_memory_limit(LIMIT).with_eviction_policy(EvictionPolicy::Oldest);
     let mut idle = Vec::new();
     for _ in 0..4 {
         idle.push(tokio::spawn(tenant.run(hold(200 * KB))));
@@ -191,7 +198,7 @@ async fn evicts_until_the_tenant_is_under_its_limit() {
 
 #[tokio::test]
 async fn canceling_the_chosen_task_moves_on_to_the_next() {
-    let tenant = Tenant::with_memory_limit(1000 * KB);
+    let tenant = Tenant::with_memory_limit(LIMIT);
     let mut cx = Context::from_waker(Waker::noop());
     let mut largest = Box::pin(tenant.run(hold(500 * KB)));
     let mut second = pin!(tenant.run(hold(400 * KB)));
@@ -207,7 +214,7 @@ async fn canceling_the_chosen_task_moves_on_to_the_next() {
 
 #[tokio::test]
 async fn chosen_task_continues_if_enough_was_freed_meanwhile() {
-    let tenant = Tenant::with_memory_limit(1000 * KB);
+    let tenant = Tenant::with_memory_limit(LIMIT);
     let mut cx = Context::from_waker(Waker::noop());
     let mut largest = pin!(tenant.run(hold(600 * KB)));
     let mut growing = Box::pin(tenant.protected().run(hold(500 * KB)));
@@ -247,6 +254,6 @@ async fn spawned_tasks_belong_to_the_tenant() {
     let data = tenant.spawn(async { vec![1u8; KB] }).await.unwrap();
     assert_eq!(data.unwrap().len(), KB);
 
-    let leaking = timeout(Duration::from_secs(10), tenant.spawn(leak_forever()));
+    let leaking = timeout(TIMEOUT, tenant.spawn(leak_forever()));
     assert!(leaking.await.unwrap().unwrap().is_err());
 }
