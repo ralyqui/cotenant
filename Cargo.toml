@@ -1,12 +1,12 @@
 [package]
 name = "cotenant"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 rust-version = "1.93"
-description = "Per-tenant memory limits for async Rust, on Tokio or any other runtime"
+description = "Per-tenant memory limits and backpressure for async Rust, so one request or query can't take down your Tokio or Axum server"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ralyqui/cotenant"
-keywords = ["memory-limit", "multi-tenant", "tokio", "async", "allocator"]
+keywords = ["memory-limit", "multi-tenant", "tokio", "backpressure", "allocator"]
 categories = ["asynchronous", "memory-management"]
 exclude = ["benches"]
 
