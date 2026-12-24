@@ -128,6 +128,27 @@ async fn slots_are_kept_until_dropped_or_used() {
 }
 
 #[tokio::test]
+async fn waiting_counts_calls_until_they_get_a_slot_or_give_up() {
+    let _guard = ONE_AT_A_TIME.lock().await;
+    let tenant = Tenant::with_memory_limit(LIMIT).with_task_limit(1);
+    let slot = tenant.ready().await;
+    assert_eq!(tenant.waiting(), 0);
+
+    let mut first = Box::pin(tenant.ready());
+    let mut second = Box::pin(tenant.ready());
+    assert!(timeout(SHORT, &mut first).await.is_err());
+    assert!(timeout(SHORT, &mut second).await.is_err());
+    assert_eq!(tenant.waiting(), 2);
+
+    drop(second);
+    assert_eq!(tenant.waiting(), 1);
+
+    drop(slot);
+    let _slot = assert_wakes(first).await;
+    assert_eq!(tenant.waiting(), 0);
+}
+
+#[tokio::test]
 async fn raising_a_limit_wakes_waiting_tasks() {
     let _guard = ONE_AT_A_TIME.lock().await;
     let tenant = Tenant::with_memory_limit(LIMIT)

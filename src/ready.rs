@@ -42,7 +42,7 @@ fn wake_waiters() {
 
 fn next_wakers() -> Vec<Waker> {
     let mut waited_for = WAITED_FOR.lock().unwrap();
-    waited_for.retain(|_, budget| budget.has_waiters());
+    waited_for.retain(|_, budget| budget.waiters() > 0);
 
     waited_for
         .values()

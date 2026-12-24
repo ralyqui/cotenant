@@ -94,6 +94,11 @@ impl Tenant {
         self.budget.mem_limit()
     }
 
+    /// How many calls to [`ready`](Self::ready) are waiting for room.
+    pub fn waiting(&self) -> usize {
+        self.budget.waiters()
+    }
+
     pub(crate) fn budget(&self) -> &Arc<Budget> {
         &self.budget
     }

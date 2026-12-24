@@ -103,12 +103,12 @@ impl Budget {
         self.waiters.fetch_sub(1, SeqCst);
     }
 
-    pub(crate) fn has_waiters(&self) -> bool {
-        self.waiters.load(SeqCst) > 0
+    pub(crate) fn waiters(&self) -> usize {
+        self.waiters.load(SeqCst)
     }
 
     fn notify_waiters(&self) {
-        if self.has_waiters() {
+        if self.waiters() > 0 {
             ready::notify();
         }
     }
