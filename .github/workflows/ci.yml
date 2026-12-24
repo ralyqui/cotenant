@@ -39,4 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
-      - run: cargo +nightly miri test --all-features
+      - run: cargo +nightly miri test --all-features --test child --test eviction --test memory
+      # The thread that wakes waiting tasks never ends, which Miri reports as a leak.
+      - run: cargo +nightly miri test --all-features --test ready
+        env:
+          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
