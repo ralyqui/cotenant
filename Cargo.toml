@@ -3,10 +3,10 @@ name = "cotenant"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Memory limits for groups of async tasks"
+description = "Per-tenant memory limits for async Rust, on Tokio or any other runtime"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ralyqui/cotenant"
-keywords = ["async", "tokio", "allocator", "limits", "multi-tenant"]
+keywords = ["memory-limit", "multi-tenant", "tokio", "async", "allocator"]
 categories = ["asynchronous", "memory-management"]
 
 [features]
