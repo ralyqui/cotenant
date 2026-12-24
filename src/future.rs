@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    Tenant,
+    Slot, Tenant,
     eviction::{RunningTask, pending_eviction},
     memory::Scope,
 };
@@ -15,6 +15,8 @@ pub(crate) struct TenantFuture<F> {
     tenant: Tenant,
     // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
+    // Empty if the task should only take a slot once it's polled.
+    slot: Option<Result<Slot, LimitExceeded>>,
     // Comes after `future` so that its memory is freed first.
     running: Option<RunningTask>,
 }
@@ -24,7 +26,15 @@ impl<F> TenantFuture<F> {
         Self {
             tenant,
             future: Some(future),
+            slot: None,
             running: None,
+        }
+    }
+
+    pub(crate) fn with_slot(tenant: Tenant, slot: Result<Slot, LimitExceeded>, future: F) -> Self {
+        Self {
+            slot: Some(slot),
+            ..Self::new(tenant, future)
         }
     }
 }
@@ -34,11 +44,12 @@ impl<F: Future> Future for TenantFuture<F> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // SAFETY: `future` is only polled or dropped in place, never moved.
-        let (tenant, mut slot, running) = unsafe {
+        let (tenant, mut future, slot, running) = unsafe {
             let this = self.get_unchecked_mut();
             (
                 &this.tenant,
                 Pin::new_unchecked(&mut this.future),
+                &mut this.slot,
                 &mut this.running,
             )
         };
@@ -47,22 +58,22 @@ impl<F: Future> Future for TenantFuture<F> {
             task.set_waker(cx.waker());
             task
         } else {
-            match tenant.start_task(cx.waker()) {
+            match tenant.start_task(slot.take(), cx.waker()) {
                 Ok(task) => running.insert(task),
                 Err(error) => {
-                    slot.set(None);
+                    future.set(None);
                     return Poll::Ready(Err(error));
                 }
             }
         };
-        let future = slot
+        let unfinished = future
             .as_mut()
             .as_pin_mut()
             .expect("future polled after it finished");
 
-        let poll = poll_running(task, future, cx);
+        let poll = poll_running(task, unfinished, cx);
         if poll.is_ready() {
-            slot.set(None);
+            future.set(None);
             *running = None;
         }
         poll

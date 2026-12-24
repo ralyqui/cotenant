@@ -1,7 +1,11 @@
 use std::{sync::Arc, task::Waker};
 
 use crate::{
-    EvictionPolicy, LimitExceeded, budget::Budget, eviction::RunningTask, future::TenantFuture,
+    EvictionPolicy, LimitExceeded, Slot,
+    budget::{Budget, Overrun},
+    eviction::RunningTask,
+    future::TenantFuture,
+    ready::Ready,
 };
 
 /// A group of tasks that share one memory limit.
@@ -32,10 +36,17 @@ impl Tenant {
         self
     }
 
+    /// Above this, [`ready`](Self::ready) waits. The default is 80% of the memory limit.
+    #[must_use]
+    pub fn with_soft_limit(self, bytes: usize) -> Self {
+        self.budget.set_soft_limit(bytes);
+        self
+    }
+
     /// Further tasks are refused, not queued.
     #[must_use]
     pub fn with_task_limit(self, tasks: usize) -> Self {
-        self.budget.tasks().set_limit(tasks);
+        self.budget.set_task_limit(tasks);
         self
     }
 
@@ -46,6 +57,13 @@ impl Tenant {
             budget: Arc::clone(&self.budget),
             protected: true,
         }
+    }
+
+    /// Waits until the tenant has room for another task.
+    ///
+    /// Whoever waits longest goes first.
+    pub async fn ready(&self) -> Slot {
+        Ready::new(self.clone()).await
     }
 
     pub fn run<F: Future>(
@@ -62,7 +80,9 @@ impl Tenant {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        tokio::spawn(self.run(future))
+        // Taken now, so that `ready` counts the task before its first poll.
+        let slot = Slot::take(self);
+        tokio::spawn(TenantFuture::with_slot(self.clone(), slot, future))
     }
 
     /// Can be up to 64 KB per task behind, and includes what the runtime allocates while polling.
@@ -74,7 +94,24 @@ impl Tenant {
         self.budget.mem_limit()
     }
 
-    pub(crate) fn start_task(&self, waker: &Waker) -> Result<RunningTask, LimitExceeded> {
-        RunningTask::start(&self.budget, self.protected, waker)
+    pub(crate) fn budget(&self) -> &Arc<Budget> {
+        &self.budget
+    }
+
+    pub(crate) fn is_protected(&self) -> bool {
+        self.protected
+    }
+
+    pub(crate) fn start_task(
+        &self,
+        slot: Option<Result<Slot, LimitExceeded>>,
+        waker: &Waker,
+    ) -> Result<RunningTask, LimitExceeded> {
+        if let Some(Overrun { used, limit }) = self.budget.overrun() {
+            return Err(LimitExceeded::Refused { used, limit });
+        }
+
+        let slot = slot.unwrap_or_else(|| Slot::take(self))?;
+        Ok(RunningTask::start(slot, waker))
     }
 }

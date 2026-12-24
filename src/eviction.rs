@@ -8,11 +8,7 @@ use std::{
     task::Waker,
 };
 
-use crate::{
-    LimitExceeded,
-    budget::{Budget, Overrun},
-    memory::TaskMemory,
-};
+use crate::{LimitExceeded, Slot, budget::Overrun, memory::TaskMemory};
 
 /// Which task is evicted first when a tenant is over its limit.
 ///
@@ -58,7 +54,6 @@ impl Task {
 #[derive(Debug, Default)]
 pub(crate) struct Tasks {
     policy: EvictionPolicy,
-    limit: Option<usize>,
     running: BTreeMap<u64, Arc<Task>>,
     next_id: u64,
     victim: Option<Arc<TaskMemory>>,
@@ -68,10 +63,6 @@ pub(crate) struct Tasks {
 impl Tasks {
     pub(crate) fn set_policy(&mut self, policy: EvictionPolicy) {
         self.policy = policy;
-    }
-
-    pub(crate) fn set_limit(&mut self, limit: usize) {
-        self.limit = Some(limit);
     }
 
     fn remove(&mut self, id: u64) -> bool {
@@ -125,35 +116,26 @@ impl Tasks {
 pub(crate) struct RunningTask {
     id: u64,
     task: Arc<Task>,
+    slot: Slot,
 }
 
 impl RunningTask {
-    pub(crate) fn start(
-        budget: &Arc<Budget>,
-        protected: bool,
-        waker: &Waker,
-    ) -> Result<Self, LimitExceeded> {
-        if let Some(Overrun { used, limit }) = budget.overrun() {
-            return Err(LimitExceeded::Refused { used, limit });
-        }
-
+    pub(crate) fn start(slot: Slot, waker: &Waker) -> Self {
+        let tenant = slot.tenant();
+        let budget = tenant.budget();
         let task = Arc::new(Task {
             memory: Arc::new(TaskMemory::new(Arc::clone(budget))),
-            protected,
+            protected: tenant.is_protected(),
             waker: Mutex::new(waker.clone()),
         });
 
         let mut tasks = budget.tasks();
-        if let Some(limit) = tasks.limit
-            && tasks.running.len() >= limit
-        {
-            return Err(LimitExceeded::TooManyTasks { limit });
-        }
-
         let id = tasks.next_id;
         tasks.next_id += 1;
         tasks.running.insert(id, Arc::clone(&task));
-        Ok(Self { id, task })
+        drop(tasks);
+
+        Self { id, task, slot }
     }
 
     pub(crate) fn memory(&self) -> &Arc<TaskMemory> {
@@ -176,7 +158,7 @@ impl RunningTask {
 impl Drop for RunningTask {
     fn drop(&mut self) {
         self.memory().report();
-        let budget = self.memory().budget();
+        let budget = self.slot.tenant().budget();
         let was_victim = budget.tasks().remove(self.id);
         if was_victim {
             budget.evict_if_needed();
