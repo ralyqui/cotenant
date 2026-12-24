@@ -33,7 +33,7 @@ jobs:
     name: Miri
     runs-on: ubuntu-latest
     env:
-      # Miri's default model rejects any allocator that keeps data in front of its blocks:
+      # Miri's default model rejects any allocator that keeps data next to its blocks:
       # https://github.com/rust-lang/miri/issues/2104
       MIRIFLAGS: -Zmiri-tree-borrows
     steps:

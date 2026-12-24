@@ -49,7 +49,7 @@ cargo run --example memory --features tokio
 
 ### Eviction policy
 
-Choose which task is evicted first while a tenant is over its limit. New tasks are always refused.
+Choose which task is evicted first while a tenant is over its limit. New tasks are refused under every policy.
 
 | Policy | Evicted first |
 |---|---|

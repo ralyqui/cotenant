@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/ralyqui/cotenant"
 keywords = ["memory-limit", "multi-tenant", "tokio", "async", "allocator"]
 categories = ["asynchronous", "memory-management"]
+exclude = ["benches"]
 
 [features]
 tokio = ["dep:tokio"]
