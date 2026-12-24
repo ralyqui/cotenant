@@ -81,6 +81,23 @@ A tenant can also limit how many tasks it runs at once. New ones are refused unt
 let tenant = Tenant::with_memory_limit(50 * MB).with_task_limit(100);
 ```
 
+### Backpressure
+
+New tasks can also wait for room instead of being refused:
+
+```rust
+let tenant = Tenant::with_memory_limit(100 * MB).with_task_limit(16);
+
+while let Some(batch) = batches.next().await {
+    let slot = tenant.ready().await;
+    slot.spawn(process(batch));
+}
+```
+
+`ready` waits while the tenant is at its task limit or uses more than 80% of its memory. You can change the 80% with `with_soft_limit`.
+
+Set a task limit too. Without one, too many tasks can start before their memory shows up.
+
 ### Child tasks
 
 Tasks spawned with plain `tokio::spawn` aren't counted. Use `cotenant::spawn` to count them towards the task that spawns them:
