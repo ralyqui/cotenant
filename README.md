@@ -1,5 +1,9 @@
 # Cotenant
 
+[![crates.io](https://img.shields.io/crates/v/cotenant.svg)](https://crates.io/crates/cotenant)
+[![docs.rs](https://img.shields.io/docsrs/cotenant)](https://docs.rs/cotenant)
+[![CI](https://github.com/ralyqui/cotenant/actions/workflows/ci.yml/badge.svg)](https://github.com/ralyqui/cotenant/actions/workflows/ci.yml)
+
 Memory limits for groups of async tasks in Rust.
 
 Put the tasks of one customer, request or plugin into a tenant, and give that tenant a memory limit. If it goes over, one of its tasks is dropped and its memory is freed. Everyone else keeps running.
