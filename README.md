@@ -76,15 +76,15 @@ while let Some(batch) = batches.next().await {
 
 ### Child tasks
 
-Tasks spawned with plain `tokio::spawn` aren't counted. Inside a tenant's task, use these instead:
+Tasks spawned with plain `tokio::spawn` aren't counted. Inside a tenant's task, use `cotenant::spawn` instead:
 
-| To start | Use |
-|---|---|
-| A Tokio task | `cotenant::spawn(future)` |
-| A task in a `JoinSet` or on another runtime | `in_current_task(future)` |
-| Work on another thread | `bind_to_task(closure)` |
+```rust
+tenant.spawn(async {
+    cotenant::spawn(download()).await
+});
+```
 
-Blocking work and long loops can call `check_evicted` to stop when their task is evicted.
+For a `JoinSet` or other threads, see [`in_current_task`](https://docs.rs/cotenant/latest/cotenant/fn.in_current_task.html) and [`bind_to_task`](https://docs.rs/cotenant/latest/cotenant/fn.bind_to_task.html).
 
 ### Other runtimes and allocators
 
