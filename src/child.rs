@@ -41,8 +41,9 @@ pub fn in_current_task<F: Future>(future: F) -> InCurrentTask<F> {
     }
 }
 
-/// Once started, the closure runs to its end, even if the task is evicted.
-pub fn wrap<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+/// Evicting the task doesn't stop the closure, unless it calls
+/// [`check_evicted`](crate::check_evicted).
+pub fn bind_to_task<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
     let child = Child::of_current_task();
     move || {
         let _scope = child.as_ref().map(|child| Scope::enter(&child.parent));

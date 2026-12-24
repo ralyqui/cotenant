@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use crate::budget::Budget;
+use crate::{budget::Budget, eviction::Eviction};
 
 /// Telling the tenant about every allocation is slow when many threads share it.
 const REPORT_STEP: usize = 64 * 1024;
@@ -17,6 +17,7 @@ pub(crate) struct TaskMemory {
     mem_used: AtomicUsize,
     reported: AtomicUsize,
     children: AtomicUsize,
+    eviction: Eviction,
 }
 
 thread_local! {
@@ -30,11 +31,16 @@ impl TaskMemory {
             mem_used: AtomicUsize::new(0),
             reported: AtomicUsize::new(0),
             children: AtomicUsize::new(0),
+            eviction: Eviction::default(),
         }
     }
 
     pub(crate) fn budget(&self) -> &Arc<Budget> {
         &self.budget
+    }
+
+    pub(crate) fn eviction(&self) -> &Eviction {
+        &self.eviction
     }
 
     pub(crate) fn mem_used(&self) -> usize {

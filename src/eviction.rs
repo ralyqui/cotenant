@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     mem,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     task::Waker,
@@ -26,11 +26,22 @@ pub enum EvictionPolicy {
     NoEviction,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct Eviction {
+    chosen: AtomicBool,
+    error: OnceLock<LimitExceeded>,
+}
+
+impl Eviction {
+    pub(crate) fn error(&self) -> Option<LimitExceeded> {
+        self.error.get().copied()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Task {
     memory: Arc<TaskMemory>,
     protected: bool,
-    chosen: AtomicBool,
     waker: Mutex<Waker>,
 }
 
@@ -48,7 +59,7 @@ pub(crate) struct Tasks {
     limit: Option<usize>,
     running: BTreeMap<u64, Arc<Task>>,
     next_id: u64,
-    victim: Option<u64>,
+    victim: Option<Arc<TaskMemory>>,
     stopping: Vec<Arc<TaskMemory>>,
 }
 
@@ -62,18 +73,24 @@ impl Tasks {
     }
 
     fn remove(&mut self, id: u64) -> bool {
-        let task = self.running.remove(&id);
-        if self.victim != Some(id) {
+        let Some(task) = self.running.remove(&id) else {
+            return false;
+        };
+        if !self.is_victim(&task.memory) {
             return false;
         }
 
         self.victim = None;
-        if let Some(task) = task
-            && task.memory.has_children()
-        {
+        if task.memory.has_children() {
             self.stopping.push(Arc::clone(&task.memory));
         }
         true
+    }
+
+    fn is_victim(&self, task: &Arc<TaskMemory>) -> bool {
+        self.victim
+            .as_ref()
+            .is_some_and(|victim| Arc::ptr_eq(victim, task))
     }
 
     pub(crate) fn stopping_memory(&self) -> usize {
@@ -89,16 +106,16 @@ impl Tasks {
             return None;
         }
 
-        let mut tasks = self.running.iter().filter(|(_, task)| !task.protected);
-        let (&id, task) = match self.policy {
-            EvictionPolicy::Largest => tasks.max_by_key(|(_, task)| task.memory.mem_used()),
+        let mut tasks = self.running.values().filter(|task| !task.protected);
+        let task = match self.policy {
+            EvictionPolicy::Largest => tasks.max_by_key(|task| task.memory.mem_used()),
             EvictionPolicy::Newest => tasks.next_back(),
             EvictionPolicy::Oldest => tasks.next(),
             EvictionPolicy::NoEviction => None,
         }?;
 
-        task.chosen.store(true, Relaxed);
-        self.victim = Some(id);
+        task.memory.eviction().chosen.store(true, Relaxed);
+        self.victim = Some(Arc::clone(&task.memory));
         Some(Arc::clone(task))
     }
 }
@@ -122,7 +139,6 @@ impl RunningTask {
         let task = Arc::new(Task {
             memory: Arc::new(TaskMemory::new(Arc::clone(budget))),
             protected,
-            chosen: AtomicBool::new(false),
             waker: Mutex::new(waker.clone()),
         });
 
@@ -143,7 +159,7 @@ impl RunningTask {
         &self.task.memory
     }
 
-    /// Must come before `pending_eviction`, or an eviction in between could wake the old waker.
+    /// Must come before [`pending_eviction`], or an eviction in between could wake the old waker.
     pub(crate) fn set_waker(&self, waker: &Waker) {
         let mut current = self.task.waker.lock().unwrap();
         if current.will_wake(waker) {
@@ -153,24 +169,6 @@ impl RunningTask {
         let old = mem::replace(&mut *current, waker.clone());
         drop(current);
         drop(old);
-    }
-
-    pub(crate) fn pending_eviction(&self) -> Option<LimitExceeded> {
-        if !self.task.chosen.load(Relaxed) {
-            return None;
-        }
-
-        let budget = self.memory().budget();
-        let mut tasks = budget.tasks();
-        if let Some(Overrun { used, limit }) = budget.overrun()
-            && budget.must_evict(&tasks)
-        {
-            return Some(LimitExceeded::Evicted { used, limit });
-        }
-
-        self.task.chosen.store(false, Relaxed);
-        tasks.victim = None;
-        None
     }
 }
 
@@ -182,5 +180,45 @@ impl Drop for RunningTask {
         if was_victim {
             budget.evict_if_needed();
         }
+    }
+}
+
+pub(crate) fn pending_eviction(task: &Arc<TaskMemory>) -> Option<LimitExceeded> {
+    let eviction = task.eviction();
+    if !eviction.chosen.load(Relaxed) {
+        return None;
+    }
+
+    let budget = task.budget();
+    let mut tasks = budget.tasks();
+    if let Some(evicted) = eviction.error() {
+        return Some(evicted);
+    }
+    if !tasks.is_victim(task) {
+        return None;
+    }
+
+    if let Some(Overrun { used, limit }) = budget.overrun()
+        && budget.must_evict(&tasks)
+    {
+        let evicted = LimitExceeded::Evicted { used, limit };
+        return Some(*eviction.error.get_or_init(|| evicted));
+    }
+
+    eviction.chosen.store(false, Relaxed);
+    tasks.victim = None;
+    None
+}
+
+/// Always succeeds on other threads, unless [`bind_to_task`](crate::bind_to_task) was used.
+pub fn check_evicted() -> Result<(), LimitExceeded> {
+    let Some(task) = TaskMemory::current() else {
+        return Ok(());
+    };
+
+    task.budget().evict_if_needed();
+    match pending_eviction(&task) {
+        Some(evicted) => Err(evicted),
+        None => Ok(()),
     }
 }

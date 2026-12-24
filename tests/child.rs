@@ -3,12 +3,13 @@ use std::{
     cell::Cell,
     convert::Infallible,
     pin::pin,
+    sync::mpsc,
     task::{Context, Waker},
     thread,
 };
 
-use cotenant::{LimitExceeded, Tenant, TenantAlloc, in_current_task, wrap};
-use tokio::task::JoinSet;
+use cotenant::{LimitExceeded, Tenant, TenantAlloc, bind_to_task, check_evicted, in_current_task};
+use tokio::task::{JoinSet, spawn_blocking};
 
 #[global_allocator]
 static ALLOC: TenantAlloc<System> = TenantAlloc::new(System);
@@ -19,6 +20,15 @@ const LIMIT: usize = 1000 * KB;
 async fn hold(bytes: usize) -> Infallible {
     let _data = vec![1u8; bytes];
     std::future::pending().await
+}
+
+fn grow_until_evicted() -> Result<(), LimitExceeded> {
+    let mut data = Vec::new();
+    for _ in 0..100 {
+        data.push(vec![1u8; 100 * KB]);
+        check_evicted()?;
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -46,7 +56,7 @@ async fn child_memory_counts_towards_the_task_that_started_it() {
 async fn work_on_another_thread_counts_towards_its_task() {
     let tenant = Tenant::with_memory_limit(LIMIT);
     let work = tenant
-        .run(async { wrap(|| vec![1u8; 300 * KB]) })
+        .run(async { bind_to_task(|| vec![1u8; 300 * KB]) })
         .await
         .unwrap();
 
@@ -60,7 +70,8 @@ async fn work_on_another_thread_counts_towards_its_task() {
 #[tokio::test]
 async fn children_outside_a_tenant_work_as_usual() {
     assert_eq!(in_current_task(async { 1 }).await, 1);
-    assert_eq!(wrap(|| 2)(), 2);
+    assert_eq!(bind_to_task(|| 2)(), 2);
+    assert_eq!(check_evicted(), Ok(()));
 }
 
 #[tokio::test]
@@ -125,6 +136,59 @@ fn evict_parent_of_child_holding(bytes: usize, tenant: &Tenant) -> impl Future {
     assert!(child.as_mut().poll(&mut cx).is_pending());
     assert!(parent.as_mut().poll(&mut cx).is_ready());
     child
+}
+
+#[tokio::test]
+async fn blocking_work_can_stop_when_its_task_is_evicted() {
+    let tenant = Tenant::with_memory_limit(LIMIT);
+    let (sender, receiver) = mpsc::channel();
+    let work = move || sender.send(grow_until_evicted()).unwrap();
+    let result = tenant
+        .run(async { spawn_blocking(bind_to_task(work)).await })
+        .await;
+    assert!(matches!(result, Err(LimitExceeded::Evicted { .. })));
+
+    let work_result = receiver.recv().unwrap();
+    assert!(matches!(work_result, Err(LimitExceeded::Evicted { .. })));
+}
+
+#[tokio::test]
+async fn a_long_loop_inside_a_task_can_stop_when_evicted() {
+    let tenant = Tenant::with_memory_limit(LIMIT);
+    let result = tenant.run(async { grow_until_evicted() }).await;
+    assert!(matches!(result, Err(LimitExceeded::Evicted { .. })));
+    assert!(tenant.memory_used() < KB);
+}
+
+#[tokio::test]
+async fn protected_tasks_pass_the_check() {
+    let tenant = Tenant::with_memory_limit(LIMIT).protected();
+    let result = tenant.run(async { grow_until_evicted() }).await;
+    assert_eq!(result, Ok(Ok(())));
+}
+
+#[tokio::test]
+async fn eviction_is_final_once_the_check_fails() {
+    let tenant = Tenant::with_memory_limit(LIMIT);
+    let mut cx = Context::from_waker(Waker::noop());
+    let started = Cell::new(None);
+    let mut task = pin!(tenant.run(async {
+        started.set(Some(bind_to_task(grow_until_evicted)));
+        std::future::pending::<()>().await
+    }));
+    let mut other = pin!(tenant.run(async {
+        let work = bind_to_task(check_evicted);
+        tokio::task::yield_now().await;
+        work()
+    }));
+    assert!(task.as_mut().poll(&mut cx).is_pending());
+    assert!(other.as_mut().poll(&mut cx).is_pending());
+
+    let work = started.take().unwrap();
+    assert!(work().is_err());
+    assert!(tenant.memory_used() < LIMIT);
+    assert_eq!(other.await, Ok(Ok(())));
+    assert!(task.as_mut().poll(&mut cx).is_ready());
 }
 
 #[cfg(feature = "tokio")]

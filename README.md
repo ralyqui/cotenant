@@ -45,7 +45,7 @@ async fn work() -> usize {
 }
 ```
 
-More in [`examples`](examples):
+More in [`examples`](https://github.com/ralyqui/cotenant/tree/main/examples):
 
 ```sh
 cargo run --example memory --features tokio
@@ -98,11 +98,19 @@ let mut downloads = JoinSet::new();
 downloads.spawn(cotenant::in_current_task(download()));
 ```
 
-For work on other threads, wrap the closure:
+For work on other threads, bind the closure to the task. Call `check_evicted` now and then, so that it stops when its task is evicted:
 
 ```rust
-tokio::task::spawn_blocking(cotenant::wrap(|| resize(image)));
+tokio::task::spawn_blocking(cotenant::bind_to_task(move || {
+    for image in images {
+        cotenant::check_evicted()?;
+        resize(image);
+    }
+    Ok(())
+}));
 ```
+
+It also works in long loops inside a task.
 
 ### Other runtimes
 
@@ -129,4 +137,4 @@ static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 
 ## License
 
-Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT).
+Licensed under either of the [Apache License, Version 2.0](https://github.com/ralyqui/cotenant/blob/main/LICENSE-APACHE) or the [MIT license](https://github.com/ralyqui/cotenant/blob/main/LICENSE-MIT).
