@@ -5,10 +5,10 @@ use std::{
     sync::Arc,
 };
 
-use crate::memory::Budget;
+use crate::memory::TaskMemory;
 
 /// Kept with each block because another tenant may be the one to free it.
-type Tag = Option<Arc<Budget>>;
+type Tag = Option<Arc<TaskMemory>>;
 
 /// Must be the `#[global_allocator]` for memory limits to work.
 #[derive(Debug)]
@@ -42,8 +42,8 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
             self.inner.dealloc(block, full);
             tag
         };
-        if let Some(budget) = tag {
-            budget.credit(full.size());
+        if let Some(task) = tag {
+            task.credit(full.size());
         }
     }
 
@@ -64,9 +64,8 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
             if block.is_null() {
                 return block;
             }
-            if let Some(budget) = &*tag {
-                budget.charge(new_full.size());
-                budget.credit(full.size());
+            if let Some(task) = &*tag {
+                task.resize(full.size(), new_full.size());
             }
             tag_slot(block, new_offset).write(ManuallyDrop::into_inner(tag));
             block
@@ -75,6 +74,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
 }
 
 /// The tag goes last so that blocks keep the address the inner allocator gave them.
+#[inline]
 fn with_tag(layout: Layout) -> Option<(Layout, usize)> {
     layout.extend(Layout::new::<Tag>()).ok()
 }
@@ -87,15 +87,16 @@ fn allocate_with(layout: Layout, allocate: impl FnOnce(Layout) -> *mut u8) -> *m
     if block.is_null() {
         return block;
     }
-    let tag = Budget::current();
-    if let Some(budget) = &tag {
-        budget.charge(full.size());
+    let tag = TaskMemory::current();
+    if let Some(task) = &tag {
+        task.charge(full.size());
     }
     // SAFETY: `with_tag` reserved room for an aligned tag at `offset`.
     unsafe { tag_slot(block, offset).write(tag) };
     block
 }
 
+#[inline]
 fn tag_slot(block: *mut u8, offset: usize) -> *mut Tag {
     block.wrapping_add(offset).cast()
 }

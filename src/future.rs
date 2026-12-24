@@ -2,15 +2,20 @@ use std::{
     error::Error,
     fmt,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
 };
 
-use crate::Tenant;
+use crate::{
+    Tenant,
+    memory::{Scope, TaskMemory},
+};
 
 #[derive(Debug)]
 #[must_use = "futures do nothing unless polled"]
 pub struct TenantFuture<F> {
     tenant: Tenant,
+    memory: Arc<TaskMemory>,
     started: bool,
     // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
@@ -19,6 +24,7 @@ pub struct TenantFuture<F> {
 impl<F> TenantFuture<F> {
     pub(crate) fn new(tenant: Tenant, future: F) -> Self {
         Self {
+            memory: tenant.new_task(),
             tenant,
             started: false,
             future: Some(future),
@@ -31,10 +37,11 @@ impl<F: Future> Future for TenantFuture<F> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // SAFETY: `future` is only polled or dropped in place, never moved.
-        let (tenant, started, mut slot) = unsafe {
+        let (tenant, memory, started, mut slot) = unsafe {
             let this = self.get_unchecked_mut();
             (
                 &this.tenant,
+                &this.memory,
                 &mut this.started,
                 Pin::new_unchecked(&mut this.future),
             )
@@ -51,13 +58,14 @@ impl<F: Future> Future for TenantFuture<F> {
             .expect("future polled after it finished");
 
         let poll = {
-            let _scope = tenant.enter();
+            let _scope = Scope::enter(memory);
             future.poll(cx)
         };
 
         // Evicting finished work would free nothing more.
         if let Poll::Ready(output) = poll {
             slot.set(None);
+            memory.report();
             return Poll::Ready(Ok(output));
         }
         if !tenant.evicts_running_tasks() || over_limit(tenant).is_none() {
@@ -73,6 +81,7 @@ impl<F: Future> Future for TenantFuture<F> {
             return Poll::Pending;
         };
         slot.set(None);
+        memory.report();
         Poll::Ready(Err(OverLimit::Evicted { used, limit }))
     }
 }

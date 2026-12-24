@@ -146,15 +146,35 @@ async fn resizing_keeps_the_original_owner() {
         .unwrap();
     let data = other
         .run(async move {
-            data.reserve_exact(20 * KB);
+            data.reserve_exact(200 * KB);
             data
         })
         .await
         .unwrap();
-    assert_eq!(owner.memory_used(), 20 * KB + TAG);
+    assert_eq!(owner.memory_used(), 200 * KB + TAG);
     assert_eq!(other.memory_used(), 0);
     drop(data);
     assert_eq!(owner.memory_used(), 0);
+}
+
+#[tokio::test]
+async fn memory_freed_elsewhere_is_credited_while_its_task_waits() {
+    let tenant = Tenant::with_memory_limit(MB);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let waiting = tokio::spawn(tenant.run(async move {
+        sender.send(vec![1u8; 500 * KB]).unwrap();
+        std::future::pending::<()>().await
+    }));
+    let data = loop {
+        match receiver.try_recv() {
+            Ok(data) => break data,
+            Err(_) => tokio::task::yield_now().await,
+        }
+    };
+    assert!(tenant.memory_used() >= 500 * KB);
+    drop(data);
+    assert!(tenant.memory_used() <= 64 * KB);
+    waiting.abort();
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::OverLimit;
 use crate::{
     TenantFuture,
-    memory::{Budget, Eviction, Scope},
+    memory::{Budget, Eviction, TaskMemory},
 };
 
 /// A group of tasks that share one memory limit.
@@ -58,6 +58,8 @@ impl Tenant {
         tokio::spawn(self.run(future))
     }
 
+    /// Can be up to 64 KB per task behind, because tasks report small changes in batches.
+    ///
     /// Includes what the runtime allocates while polling, so it may not return to zero.
     pub fn memory_used(&self) -> usize {
         self.budget.mem_used()
@@ -71,8 +73,8 @@ impl Tenant {
         self.policy == EvictionPolicy::Strict
     }
 
-    pub(crate) fn enter(&self) -> Scope {
-        Scope::enter(&self.budget)
+    pub(crate) fn new_task(&self) -> Arc<TaskMemory> {
+        Arc::new(TaskMemory::new(Arc::clone(&self.budget)))
     }
 
     pub(crate) fn start_eviction(&self) -> Option<Eviction<'_>> {
