@@ -14,6 +14,8 @@ use crate::{
     memory::TaskMemory,
 };
 
+/// Which task is evicted first when a tenant is over its limit.
+///
 /// New tasks are refused with every policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -120,7 +122,6 @@ impl Tasks {
     }
 }
 
-#[derive(Debug)]
 pub(crate) struct RunningTask {
     id: u64,
     task: Arc<Task>,
@@ -210,6 +211,8 @@ pub(crate) fn pending_eviction(task: &Arc<TaskMemory>) -> Option<LimitExceeded> 
     None
 }
 
+/// Returns an error if the current task was evicted.
+///
 /// Always succeeds on other threads, unless [`bind_to_task`](crate::bind_to_task) was used.
 pub fn check_evicted() -> Result<(), LimitExceeded> {
     let Some(task) = TaskMemory::current() else {

@@ -11,9 +11,7 @@ use crate::{
     memory::Scope,
 };
 
-#[derive(Debug)]
-#[must_use = "futures do nothing unless polled"]
-pub struct TenantFuture<F> {
+pub(crate) struct TenantFuture<F> {
     tenant: Tenant,
     // Emptied when done, to free the task's memory before the future itself is dropped.
     future: Option<F>,
@@ -99,6 +97,8 @@ fn poll_running<F: Future>(
     }
 }
 
+/// Why a task was stopped or refused.
+///
 /// `used` counts the whole tenant, not only this task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

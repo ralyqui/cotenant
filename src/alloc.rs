@@ -10,6 +10,8 @@ use crate::memory::TaskMemory;
 /// Kept with each block because another tenant may be the one to free it.
 type Tag = Option<Arc<TaskMemory>>;
 
+/// Counts memory per tenant, on top of another allocator.
+///
 /// Must be the `#[global_allocator]` for memory limits to work.
 #[derive(Debug)]
 pub struct TenantAlloc<A> {

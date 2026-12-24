@@ -6,7 +6,6 @@ use std::{
 
 use crate::memory::{Scope, TaskMemory};
 
-#[derive(Debug)]
 struct Child {
     parent: Arc<TaskMemory>,
 }
@@ -33,14 +32,18 @@ impl Drop for Child {
     }
 }
 
+/// Counts a future's memory towards the current task.
+///
 /// Evicting the task only stops the future if the task owns it, for example in a `JoinSet`.
-pub fn in_current_task<F: Future>(future: F) -> InCurrentTask<F> {
+pub fn in_current_task<F: Future>(future: F) -> impl Future<Output = F::Output> {
     InCurrentTask {
         future,
         child: Child::of_current_task(),
     }
 }
 
+/// Counts a closure's memory towards the current task, even on another thread.
+///
 /// Evicting the task doesn't stop the closure, unless it calls
 /// [`check_evicted`](crate::check_evicted).
 pub fn bind_to_task<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
@@ -51,7 +54,9 @@ pub fn bind_to_task<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
     }
 }
 
-/// The child keeps running if the current task is evicted.
+/// Spawns a Tokio task whose memory counts towards the current task.
+///
+/// It keeps running if the current task is evicted.
 #[cfg(feature = "tokio")]
 #[track_caller]
 pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
@@ -62,9 +67,7 @@ where
     tokio::spawn(in_current_task(future))
 }
 
-#[derive(Debug)]
-#[must_use = "futures do nothing unless polled"]
-pub struct InCurrentTask<F> {
+struct InCurrentTask<F> {
     future: F,
     // Comes after `future` so that its memory is freed first.
     child: Option<Child>,

@@ -12,7 +12,7 @@ mod tenant;
 pub use alloc::TenantAlloc;
 #[cfg(feature = "tokio")]
 pub use child::spawn;
-pub use child::{InCurrentTask, bind_to_task, in_current_task};
+pub use child::{bind_to_task, in_current_task};
 pub use eviction::{EvictionPolicy, check_evicted};
-pub use future::{LimitExceeded, TenantFuture};
+pub use future::LimitExceeded;
 pub use tenant::Tenant;

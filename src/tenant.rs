@@ -1,6 +1,8 @@
 use std::{sync::Arc, task::Waker};
 
-use crate::{EvictionPolicy, LimitExceeded, TenantFuture, budget::Budget, eviction::RunningTask};
+use crate::{
+    EvictionPolicy, LimitExceeded, budget::Budget, eviction::RunningTask, future::TenantFuture,
+};
 
 /// A group of tasks that share one memory limit.
 #[derive(Clone, Debug)]
@@ -46,7 +48,10 @@ impl Tenant {
         }
     }
 
-    pub fn run<F: Future>(&self, future: F) -> TenantFuture<F> {
+    pub fn run<F: Future>(
+        &self,
+        future: F,
+    ) -> impl Future<Output = Result<F::Output, LimitExceeded>> + use<F> {
         TenantFuture::new(self.clone(), future)
     }
 

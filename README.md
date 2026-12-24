@@ -110,7 +110,7 @@ tokio::task::spawn_blocking(cotenant::bind_to_task(move || {
 }));
 ```
 
-It also works in long loops inside a task.
+`check_evicted` also works in long loops inside a task.
 
 ### Other runtimes
 
@@ -131,7 +131,7 @@ static ALLOC: TenantAlloc<MiMalloc> = TenantAlloc::new(MiMalloc);
 
 ## Limitations
 
-- **Limits are soft.** Tasks can only be stopped between polls.
+- **Limits are soft.** Tasks can only be stopped between polls, or when they call `check_evicted`.
 - **Only Rust allocations count**, not C libraries or `mmap`.
 - **Every allocation takes at least 8 extra bytes**, even outside a tenant.
 
