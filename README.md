@@ -49,6 +49,7 @@ More in [`examples`](https://github.com/ralyqui/cotenant/tree/main/examples):
 
 ```sh
 cargo run --example memory --features tokio
+cargo run --example axum
 ```
 
 ### Options
