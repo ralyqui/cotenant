@@ -1,5 +1,6 @@
 use std::{
     alloc::System,
+    pin::pin,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
     task::{Context, Waker},
     time::Duration,
@@ -90,7 +91,7 @@ async fn task_limit_refuses_new_tasks_until_one_ends() {
     let tenant = Tenant::with_memory_limit(MB).with_task_limit(2);
     let mut cx = Context::from_waker(Waker::noop());
     let mut first = Box::pin(tenant.run(hold(0)));
-    let mut second = Box::pin(tenant.protected().run(hold(0)));
+    let mut second = pin!(tenant.protected().run(hold(0)));
     assert!(first.as_mut().poll(&mut cx).is_pending());
     assert!(second.as_mut().poll(&mut cx).is_pending());
 
@@ -194,8 +195,8 @@ async fn canceling_the_chosen_task_moves_on_to_the_next() {
     let tenant = Tenant::with_memory_limit(1000 * KB);
     let mut cx = Context::from_waker(Waker::noop());
     let mut largest = Box::pin(tenant.run(hold(500 * KB)));
-    let mut second = Box::pin(tenant.run(hold(400 * KB)));
-    let mut growing = Box::pin(tenant.protected().run(hold(900 * KB)));
+    let mut second = pin!(tenant.run(hold(400 * KB)));
+    let mut growing = pin!(tenant.protected().run(hold(900 * KB)));
     assert!(largest.as_mut().poll(&mut cx).is_pending());
     assert!(second.as_mut().poll(&mut cx).is_pending());
     assert!(growing.as_mut().poll(&mut cx).is_pending());
@@ -209,7 +210,7 @@ async fn canceling_the_chosen_task_moves_on_to_the_next() {
 async fn chosen_task_continues_if_enough_was_freed_meanwhile() {
     let tenant = Tenant::with_memory_limit(1000 * KB);
     let mut cx = Context::from_waker(Waker::noop());
-    let mut largest = Box::pin(tenant.run(hold(600 * KB)));
+    let mut largest = pin!(tenant.run(hold(600 * KB)));
     let mut growing = Box::pin(tenant.protected().run(hold(500 * KB)));
     assert!(largest.as_mut().poll(&mut cx).is_pending());
     assert!(growing.as_mut().poll(&mut cx).is_pending());
@@ -217,7 +218,7 @@ async fn chosen_task_continues_if_enough_was_freed_meanwhile() {
     drop(growing);
     assert!(largest.as_mut().poll(&mut cx).is_pending());
 
-    let mut growing = Box::pin(tenant.protected().run(hold(500 * KB)));
+    let mut growing = pin!(tenant.protected().run(hold(500 * KB)));
     assert!(growing.as_mut().poll(&mut cx).is_pending());
     assert!(largest.as_mut().poll(&mut cx).is_ready());
 }
