@@ -1,7 +1,7 @@
 use std::{
     alloc::{GlobalAlloc, Layout},
     mem::ManuallyDrop,
-    ptr,
+    process, ptr,
     sync::Arc,
 };
 
@@ -35,7 +35,9 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        let (full, offset) = with_tag(layout).expect("layout was valid when allocated");
+        let Some((full, offset)) = with_tag(layout) else {
+            process::abort();
+        };
         // SAFETY: `allocate_with` wrote the tag at `offset`, and the block is not used again.
         let tag = unsafe {
             let tag = tag_slot(block, offset).read();
@@ -48,7 +50,9 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TenantAlloc<A> {
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let (full, offset) = with_tag(layout).expect("layout was valid when allocated");
+        let Some((full, offset)) = with_tag(layout) else {
+            process::abort();
+        };
         let Some((new_full, new_offset)) = Layout::from_size_align(new_size, layout.align())
             .ok()
             .and_then(with_tag)

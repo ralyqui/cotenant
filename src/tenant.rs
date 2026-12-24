@@ -26,6 +26,7 @@ pub enum EvictionPolicy {
 }
 
 impl Tenant {
+    /// Panics if [`TenantAlloc`](crate::TenantAlloc) is not the `#[global_allocator]`.
     pub fn with_memory_limit(bytes: usize) -> Self {
         let budget = Arc::new(Budget::new(bytes));
         assert!(
