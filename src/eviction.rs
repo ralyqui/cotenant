@@ -8,7 +8,9 @@ use std::{
     task::Waker,
 };
 
-use crate::{LimitExceeded, Slot, budget::Overrun, memory::TaskMemory};
+use crate::{
+    LimitExceeded, Slot, budget::Overrun, memory::TaskMemory, release::release_freed_memory,
+};
 
 /// Which task is evicted first when a tenant is over its limit.
 ///
@@ -161,6 +163,7 @@ impl Drop for RunningTask {
         let budget = self.slot.tenant().budget();
         let was_victim = budget.tasks().remove(self.id);
         if was_victim {
+            release_freed_memory();
             budget.evict_if_needed();
         }
     }

@@ -8,6 +8,7 @@ mod eviction;
 mod future;
 mod memory;
 mod ready;
+mod release;
 mod slot;
 mod tenant;
 

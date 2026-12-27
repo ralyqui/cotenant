@@ -4,7 +4,10 @@ use std::{
     task::{Context, Poll},
 };
 
-use crate::memory::{Scope, TaskMemory};
+use crate::{
+    memory::{Scope, TaskMemory},
+    release::release_freed_memory,
+};
 
 struct Child {
     parent: Arc<TaskMemory>,
@@ -26,6 +29,9 @@ impl Drop for Child {
             return;
         }
 
+        if self.parent.eviction().error().is_some() {
+            release_freed_memory();
+        }
         let budget = self.parent.budget();
         budget.tasks().remove_stopping(&self.parent);
         budget.evict_if_needed();
