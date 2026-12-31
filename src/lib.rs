@@ -1,3 +1,5 @@
+//! Memory limits for Tokio tasks and async Rust.
+//!
 // The examples in the README are shortened, so they would fail as doctests.
 #![cfg_attr(not(doctest), doc = include_str!("../README.md"))]
 

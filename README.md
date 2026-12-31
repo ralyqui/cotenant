@@ -1,4 +1,4 @@
-# Cotenant: memory limits for Tokio tasks and async Rust
+# Cotenant
 
 [![crates.io](https://img.shields.io/crates/v/cotenant.svg)](https://crates.io/crates/cotenant)
 [![docs.rs](https://img.shields.io/docsrs/cotenant)](https://docs.rs/cotenant)
