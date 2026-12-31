@@ -1,12 +1,10 @@
-# Cotenant
+# Cotenant: memory limits for Tokio tasks and async Rust
 
 [![crates.io](https://img.shields.io/crates/v/cotenant.svg)](https://crates.io/crates/cotenant)
 [![docs.rs](https://img.shields.io/docsrs/cotenant)](https://docs.rs/cotenant)
 [![CI](https://github.com/ralyqui/cotenant/actions/workflows/ci.yml/badge.svg)](https://github.com/ralyqui/cotenant/actions/workflows/ci.yml)
 
-Per-tenant memory limits for async Rust, on Tokio or any other runtime.
-
-One huge export or query can take down a whole async server. Put each customer's tasks into a tenant with a memory limit, and when it goes over, one of its tasks is stopped. Everyone else keeps running.
+Give each customer, request or task its own memory limit, on Tokio or any other runtime. Each one is a **tenant**: when it goes over its limit, one of its tasks is stopped, which helps keep one huge query from crashing the server with an OOM.
 
 See the [documentation](https://docs.rs/cotenant) for the full API.
 
